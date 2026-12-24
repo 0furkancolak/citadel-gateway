@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
-use hyper::header::{HeaderMap, LOCATION};
+use hyper::header::{HeaderMap, LOCATION, ORIGIN};
 use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -67,7 +67,17 @@ impl Gateway {
         let caller = self.identify(request.headers(), peer);
         let client_name = caller.as_ref().ok().map(|client| client.name.as_str());
 
-        let response = self.answer(request, caller, peer).await.unwrap_or_else(Rejection::into_response);
+        let origin = request.headers().get(ORIGIN).cloned();
+        let cors = self.route_for(uri.path()).ok().and_then(|route| route.cors.as_ref());
+
+        let answer = match cors.and_then(|policy| policy.answer_preflight(&request)) {
+            Some(preflight) => Ok(preflight),
+            None => self.answer(request, caller, peer).await,
+        };
+        let mut response = answer.unwrap_or_else(Rejection::into_response);
+        if let Some(policy) = cors {
+            policy.apply(origin.as_ref(), response.headers_mut());
+        }
 
         log::access(&log::Access {
             client: client_name,

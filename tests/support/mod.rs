@@ -233,13 +233,22 @@ impl Reply {
     pub fn header(&self, name: &str) -> Option<&str> {
         header(&self.head, name)
     }
+
+    pub fn headers(&self, name: &str) -> Vec<&str> {
+        headers(&self.head, name)
+    }
 }
 
 pub fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    headers(head, name).first().copied()
+}
+
+fn headers<'a>(head: &'a str, name: &str) -> Vec<&'a str> {
     head.lines()
         .filter_map(|line| line.split_once(':'))
-        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
+        .filter(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
         .map(|(_, value)| value.trim())
+        .collect()
 }
 
 /// Starts a server that hands every connection to `handler` on its own thread.

@@ -226,3 +226,14 @@ fn a_route_needs_exactly_one_kind_of_upstream_setting() {
     let message = error_after_replacing(single, "upstreams = [\"http://127.0.0.1:0\"]");
     assert!(message.contains(UPSTREAM_RULE), "{message}");
 }
+
+#[test]
+fn cors_mistakes_are_explained() {
+    let prefix = "prefix = \"/users\"";
+    let with_cors = |policy: &str| parse(&valid().replace(prefix, &format!("{prefix}\ncors = {policy}")));
+    with_cors("{ allowed_origins = [\"https://app.example\"], allow_credentials = true }").unwrap();
+    let message = with_cors("{ allowed_origins = [\"*\"], allow_credentials = true }").unwrap_err();
+    assert!(message.contains(CREDENTIALS_RULE), "{message}");
+    let message = with_cors("{ allowed_origins = [\"app.example\"] }").unwrap_err();
+    assert!(message.contains(ORIGIN_RULE) && !message.contains("\"app.example"), "{message}");
+}

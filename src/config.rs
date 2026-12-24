@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde::de::{Deserialize, Deserializer, Error};
 
+use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
 use crate::keys::{HASH_RULE, KeyHash};
 use crate::rate_limit::{RATE_RULE, RateLimit};
 use crate::routes::{PREFIX_RULE, PathPrefix, Route, TARGET_RULE};
@@ -24,9 +25,18 @@ const LISTEN_RULE: &str = "listen must be an IP address and port, such as 127.0.
 const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
 
 /// Our own explanations, which never quote the file.
-const RULES: [&str; 6] = [LISTEN_RULE, HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE, TARGET_RULE];
+const RULES: [&str; 8] = [
+    LISTEN_RULE,
+    HASH_RULE,
+    RATE_RULE,
+    PREFIX_RULE,
+    UPSTREAM_RULE,
+    TARGET_RULE,
+    ORIGIN_RULE,
+    CREDENTIALS_RULE,
+];
 
-const FIELDS: [&str; 20] = [
+const FIELDS: [&str; 23] = [
     "listen",
     "max_connections",
     "max_body_bytes",
@@ -47,6 +57,9 @@ const FIELDS: [&str; 20] = [
     "allowed_prefixes",
     "failed_key_limit",
     "health_check",
+    "cors",
+    "allowed_origins",
+    "allow_credentials",
 ];
 
 #[derive(Debug, serde::Deserialize)]

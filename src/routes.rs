@@ -7,6 +7,7 @@ use hyper::header::HeaderValue;
 use hyper::http::uri::{PathAndQuery, Scheme};
 use serde::Deserialize;
 
+use crate::cors::CorsPolicy;
 use crate::targets::{Target, Targets, Upstream};
 
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub struct Route {
     pub targets: Targets,
     /// Removes the prefix from the path before forwarding.
     strip_prefix: bool,
+    pub cors: Option<CorsPolicy>,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +37,7 @@ struct RouteConfig {
     upstreams: Option<Vec<Upstream>>,
     #[serde(default)]
     strip_prefix: bool,
+    cors: Option<CorsPolicy>,
 }
 
 impl TryFrom<RouteConfig> for Route {
@@ -50,6 +53,7 @@ impl TryFrom<RouteConfig> for Route {
             prefix: config.prefix,
             targets: Targets::new(upstreams),
             strip_prefix: config.strip_prefix,
+            cors: config.cors,
         })
     }
 }
