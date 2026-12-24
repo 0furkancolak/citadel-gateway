@@ -11,6 +11,7 @@ fn route(prefix: &str, upstream: &str, handling: Prefix) -> Route {
         targets: Targets::new(vec![Upstream::try_from(format!("http://{upstream}")).unwrap()]),
         strip_prefix: matches!(handling, Prefix::Strip),
         cors: None,
+        websocket: false,
     }
 }
 

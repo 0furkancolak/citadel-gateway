@@ -10,6 +10,7 @@ use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderMap, LOCATION, ORIGIN};
 use hyper::http::request::Parts;
+use hyper::upgrade::OnUpgrade;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::{Client as HttpClient, Error as ForwardError};
@@ -25,6 +26,7 @@ use crate::log;
 use crate::reply::{self, Rejection, ReplyBody};
 use crate::routes::{self, Route};
 use crate::targets::Target;
+use crate::websocket;
 
 const HEALTH_PATH: &str = "/healthz";
 const MAX_CONNECT_TIME: Duration = Duration::from_secs(3);
@@ -159,10 +161,11 @@ impl Gateway {
 
     async fn forward(
         &self,
-        request: Request<Incoming>,
+        mut request: Request<Incoming>,
         route: &Route,
         peer: IpAddr,
     ) -> Result<Response<ReplyBody>, Rejection> {
+        let upgrade = if route.websocket { websocket::requested_upgrade(&mut request) } else { None };
         let (head, body) = request.into_parts();
         let upload = Upload::new(body, self.max_body_bytes);
         let deadline = tokio::time::Instant::now() + self.upstream_timeout;
@@ -171,12 +174,15 @@ impl Gateway {
             let Some(body) = upload.take_unread() else {
                 break;
             };
-            let request = upstream_request(&head, body, route, target, peer)?;
+            let mut request = upstream_request(&head, body, route, target, peer)?;
+            if upgrade.is_some() {
+                websocket::announce_upgrade(request.headers_mut());
+            }
             match timeout_at(deadline, self.http.request(request)).await {
                 Ok(Ok(response)) => {
                     return match blame_client(upload.status()) {
                         Some(rejection) => Err(rejection),
-                        None => self.relay(response, route),
+                        None => self.relay(response, route, upgrade),
                     };
                 }
                 // Without a connection nothing was sent, so another target may get the request.
@@ -191,10 +197,16 @@ impl Gateway {
         Err(failure)
     }
 
-    fn relay(&self, response: Response<Incoming>, route: &Route) -> Result<Response<ReplyBody>, Rejection> {
-        // `Upgrade` is never forwarded, so a protocol switch was not asked for.
+    fn relay(
+        &self,
+        response: Response<Incoming>,
+        route: &Route,
+        upgrade: Option<OnUpgrade>,
+    ) -> Result<Response<ReplyBody>, Rejection> {
         if response.status() == StatusCode::SWITCHING_PROTOCOLS {
-            return Err(Rejection::UpstreamFailed);
+            return upgrade
+                .and_then(|client| websocket::accept_upgrade(client, response))
+                .ok_or(Rejection::UpstreamFailed);
         }
         let idle_timeout = self.stream_idle_timeout;
         let mut response = response

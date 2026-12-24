@@ -4,13 +4,13 @@ use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -18,6 +18,7 @@ use tokio::time::sleep;
 
 use crate::client_stream::ClientStream;
 use crate::config::{self, Config};
+use crate::connections::Connections;
 use crate::live::LiveGateway;
 use crate::log;
 use crate::signals::{Demand, Signals};
@@ -45,12 +46,12 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
 
     let slots = Arc::new(Semaphore::new(config.max_connections() as usize));
     let gateway = Arc::new(LiveGateway::new(config_path.to_owned(), config));
-    let connections = GracefulShutdown::new();
+    let connections = Connections::new();
     loop {
         tokio::select! {
             (stream, peer, slot) = accept(&listener, &slots) => {
-                let stream = ClientStream::new(stream, gateway.current().client_stall_limit);
-                spawn_connection(stream, peer, slot, &gateway, &connections);
+                let stream = ClientStream::new(stream, slot, gateway.current().client_stall_limit);
+                spawn_connection(stream, peer, &gateway, &connections);
             }
             demand = signals.next() => match demand {
                 Demand::ReloadConfig => gateway.reload(),
@@ -97,9 +98,8 @@ async fn accept(
 fn spawn_connection(
     stream: ClientStream,
     peer: SocketAddr,
-    slot: Option<OwnedSemaphorePermit>,
     gateway: &Arc<LiveGateway>,
-    connections: &GracefulShutdown,
+    connections: &Connections,
 ) {
     let gateway = gateway.clone();
     let service = service_fn(move |request| {
@@ -112,20 +112,26 @@ fn spawn_connection(
         // The buffer limit alone lets a larger head through when it arrives in few pieces.
         .max_header_size(MAX_HEADER_BYTES)
         .max_buf_size(MAX_HEADER_BYTES)
-        .serve_connection(TokioIo::new(stream), service);
-    let connection = connections.watch(connection);
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
+    let mut open = connections.open();
     tokio::spawn(async move {
+        let mut connection = pin!(connection);
         // Errors here are clients that left or broke the protocol; upstream errors are
         // logged where they happen.
+        tokio::select! {
+            _ = connection.as_mut() => return,
+            () = open.asked_to_finish() => connection.as_mut().graceful_shutdown(),
+        }
         let _ = connection.await;
-        drop(slot);
+        drop(open);
     });
 }
 
-async fn drain(connections: GracefulShutdown, limit: Duration, mut signals: Signals) {
+async fn drain(connections: Connections, limit: Duration, mut signals: Signals) {
     log::info("shutting down");
     tokio::select! {
-        () = connections.shutdown() => {}
+        () = connections.finish() => {}
         () = sleep(limit) => log::problem("some requests did not finish in time and were cut"),
         () = signals.stop() => log::problem("second signal: running requests were cut"),
     }

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::{Instant, Sleep, sleep};
 
 const LINGER: Duration = Duration::from_secs(2);
@@ -19,6 +20,8 @@ const DISCARD_BUFFER_BYTES: usize = 8 * 1024;
 
 pub struct ClientStream {
     stream: TcpStream,
+    /// Given back when the connection is over, which for a WebSocket is long after its request.
+    _slot: Option<OwnedSemaphorePermit>,
     stall_limit: Duration,
     /// Postponed whenever a byte moves in either direction.
     stall_deadline: Pin<Box<Sleep>>,
@@ -27,8 +30,14 @@ pub struct ClientStream {
 }
 
 impl ClientStream {
-    pub fn new(stream: TcpStream, stall_limit: Duration) -> Self {
-        Self { stream, stall_limit, stall_deadline: Box::pin(sleep(stall_limit)), linger_deadline: None }
+    pub fn new(stream: TcpStream, slot: Option<OwnedSemaphorePermit>, stall_limit: Duration) -> Self {
+        Self {
+            stream,
+            _slot: slot,
+            stall_limit,
+            stall_deadline: Box::pin(sleep(stall_limit)),
+            linger_deadline: None,
+        }
     }
 
     /// Fails a stalled connection. Hyper flushes on every wake-up, so checking there covers

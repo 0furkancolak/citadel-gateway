@@ -27,6 +27,8 @@ pub struct Route {
     /// Removes the prefix from the path before forwarding.
     strip_prefix: bool,
     pub cors: Option<CorsPolicy>,
+    /// Lets clients turn a request into a WebSocket connection.
+    pub websocket: bool,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +40,8 @@ struct RouteConfig {
     #[serde(default)]
     strip_prefix: bool,
     cors: Option<CorsPolicy>,
+    #[serde(default)]
+    websocket: bool,
 }
 
 impl TryFrom<RouteConfig> for Route {
@@ -54,6 +58,7 @@ impl TryFrom<RouteConfig> for Route {
             targets: Targets::new(upstreams),
             strip_prefix: config.strip_prefix,
             cors: config.cors,
+            websocket: config.websocket,
         })
     }
 }

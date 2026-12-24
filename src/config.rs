@@ -36,7 +36,7 @@ const RULES: [&str; 8] = [
     CREDENTIALS_RULE,
 ];
 
-const FIELDS: [&str; 23] = [
+const FIELDS: [&str; 24] = [
     "listen",
     "max_connections",
     "max_body_bytes",
@@ -60,6 +60,7 @@ const FIELDS: [&str; 23] = [
     "cors",
     "allowed_origins",
     "allow_credentials",
+    "websocket",
 ];
 
 #[derive(Debug, serde::Deserialize)]

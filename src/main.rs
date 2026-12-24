@@ -3,6 +3,7 @@
 mod body;
 mod client_stream;
 mod config;
+mod connections;
 mod cors;
 mod failed_keys;
 mod headers;
@@ -16,6 +17,7 @@ mod routes;
 mod server;
 mod signals;
 mod targets;
+mod websocket;
 
 use std::path::Path;
 use std::process::ExitCode;
