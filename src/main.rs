@@ -26,7 +26,12 @@ const USAGE: &str = "\
 Usage:
   citadel-gateway <config.toml>   start the gateway
   citadel-gateway hash-key        read an API key from stdin, print its SHA-256 for the config
-  citadel-gateway --version       print the version";
+  citadel-gateway --version       print the version
+  citadel-gateway --help          print this text
+
+Signals of a running gateway:
+  SIGHUP                          reread the config; a broken one changes nothing
+  SIGINT, SIGTERM                 finish running requests and stop; again: stop at once";
 
 const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 

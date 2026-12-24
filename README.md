@@ -1,6 +1,6 @@
 # citadel-gateway
 
-HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API anahtarını kontrol eder, anahtar başına hız sınırı uygular ve isteği yoluna göre doğru servise iletir. İstek ve yanıt gövdeleri belleğe toplanmadan akar.
+HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API anahtarını ve yol iznini kontrol eder, anahtar başına hız sınırı uygular ve isteği yoluna göre doğru servise iletir. Bir yolun birden çok hedefi olabilir. İstek ve yanıt gövdeleri belleğe toplanmadan akar.
 
 ## Çalıştırma
 
@@ -65,6 +65,14 @@ listening on http://127.0.0.1:8080
 429 GET /api/files/a.txt client=ornek 0ms
 ```
 
+Ayarı değiştirdikten sonra programı kapatmadan yeniden okutabilirsiniz:
+
+```sh
+kill -HUP "$(pgrep -x citadel-gateway)"
+```
+
+Yeni ayar geçerliyse `config reloaded` yazılır. Bozuksa hata yazılır ve eski ayar sürer. Açık bağlantılar kopmaz, süren istekler başladıkları ayarla biter ve hız sınırı sayaçları sıfırlanmaz. `listen` ve `max_connections` yalnızca yeniden başlatınca değişir. Program bir terminalde çalışıyorsa terminal penceresi kapanınca o da kapanır.
+
 Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır. İkinci bir sinyal bu süreyi beklemeden kapatır.
 
 Çıkış kodları: 0 başarılı, 1 çalışma veya yapılandırma hatası, 2 yanlış kullanım. Sürümü `--version` ile görebilirsiniz.
@@ -78,7 +86,8 @@ Her istek sırayla şu adımlardan geçer:
 1. **Anahtar:** `X-API-Key` değerinin SHA-256 özeti, kayıtlı bütün özetlerle sabit zamanda karşılaştırılır. Yapılandırmada yalnızca özet durur.
 2. **Hız sınırı:** Her anahtarın kendi jeton kovası vardır. `burst` kadar istek bir anda geçebilir, kova saniyede `requests_per_second` hızıyla dolar.
 3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e`, `%252e%252e` ve `..;` gibi biçimleri dahil) reddedilir. Eşleştirmede yüzde kodlamasının farklı yazılışları eşit sayılır: `/ürün` ön eki `/%C3%BCr%C3%BCn` ve `/%c3%bcr%c3%bcn` yollarını da kapsar. Servise istemcinin yazdığı hali gider.
-4. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir. `strip_prefix` açıksa servisin `Location: /dizin/` gibi yönlendirmelerine ön ek geri eklenir.
+4. **Hedef seçimi:** `upstreams` listesindeki hedefler sırayla kullanılır. Bağlantı kurulamayan hedef 10 saniye sona bırakılır. İstek yalnızca hiç gönderilmemişse başka hedefte denenir, böylece bir işlem iki kez yapılmaz.
+5. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir. `strip_prefix` açıksa servisin `Location: /dizin/` gibi yönlendirmelerine ön ek geri eklenir.
 
 HTTP ayrıştırmasını `hyper` yapar.
 
@@ -88,13 +97,14 @@ Ağ geçidinin kendi yanıtları `{"error":"..."}` biçimindedir:
 | --- | --- |
 | 400 | Yolda `..` var veya gövde bozuk |
 | 401 | Anahtar yok, yanlış veya birden fazla |
+| 403 | Anahtarın bu yola izni yok |
 | 404 | Yola uyan kural yok |
 | 408 | İstemci gövdeyi zamanında göndermedi |
 | 413 | Gövde `max_body_bytes` sınırını aşıyor |
-| 429 | Hız sınırı doldu; `Retry-After` kaç saniye bekleneceğini söyler |
+| 429 | Hız sınırı veya yanlış anahtar sınırı doldu; `Retry-After` kaç saniye bekleneceğini söyler |
 | 431 | İstek satırı ve başlıklar 64 KB'ı veya 100 başlığı aşıyor (gövdesiz yanıt) |
 | 502 | Servise ulaşılamadı veya yanıtı bozuk |
-| 504 | Servis `upstream_timeout_ms` içinde yanıta başlamadı |
+| 504 | Servis `upstream_timeout_ms` içinde yanıta başlamadı veya bağlantı isteğine en çok 3 saniye içinde karşılık vermedi |
 
 Yanıt akmaya başladıktan sonra servis `stream_idle_timeout_ms` boyunca susarsa bağlantı kesilir. Durum kodu gönderilmiş olduğu için istemci bunu yarım kalmış yanıt olarak görür.
 
@@ -106,29 +116,43 @@ Kodun düzeni:
 
 | Dosya | Görevi |
 | --- | --- |
-| `server.rs`, `client_stream.rs` | Bağlantıları kabul etme ve düzgün kapatma |
+| `server.rs`, `connections.rs`, `client_stream.rs` | Bağlantıları kabul etme ve düzgün kapatma |
 | `proxy.rs` | Bir isteğin izlediği yol |
-| `keys.rs`, `rate_limit.rs`, `routes.rs`, `headers.rs` | Yukarıdaki dört adım |
+| `keys.rs`, `rate_limit.rs`, `routes.rs`, `targets.rs`, `headers.rs` | Yukarıdaki beş adım |
+| `cors.rs`, `websocket.rs`, `failed_keys.rs` | İsteğe bağlı özellikler |
+| `live.rs`, `signals.rs` | Ayarı yeniden okuma ve sinyaller |
 | `body.rs` | Akan gövdelerde boyut ve sessizlik sınırı |
 | `reply.rs`, `log.rs`, `config.rs` | Hata yanıtları, günlük, yapılandırma |
 
 Testleri `cargo test` ile çalıştırabilirsiniz. Uçtan uca testler derlenen programı başlatır ve yerel sahte servislerle konuşur, dış internete çıkmaz.
 
+### İsteğe bağlı özellikler
+
+Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bulunur. Yazılmadıklarında kapalıdırlar, yalnızca `/healthz` varsayılan olarak açıktır.
+
+- **Yol izni (`allowed_prefixes`):** Anahtar yalnızca listedeki yolları kullanabilir, diğer bütün yollarda 403 alır. Eşleşme yönlendirmedeki kurallarla aynıdır: `/api` izni `/api-eski` yolunu açmaz, `..`, `%2e%2e` veya çift eğik çizgi ile izin dışına çıkılamaz.
+- **CORS (`cors`):** Listedeki kaynaklardan gelen tarayıcı ön istekleri anahtarsız yanıtlanır ve yanıtlar o kaynaklara okunur işaretlenir. Servisin kendi `Access-Control-Allow-Origin` ve `Access-Control-Allow-Credentials` başlıklarının yerine buradaki ayar geçer. `*` ile `allow_credentials` birlikte kullanılamaz.
+- **WebSocket (`websocket`):** El sıkışması anahtar, izin ve hız sınırı kontrolünden geçer, sonrasında veriler iki yönde olduğu gibi akar.
+- **Yanlış anahtar sınırı (`failed_key_limit`):** Bir adres çok sayıda yanlış anahtar denerse 429 alır. Bu sürede o adresten gelen doğru anahtarlar da reddedilir, yoksa doğru tahmin yine belli olurdu.
+- **Sağlık kontrolü (`health_check`):** Anahtarsız `GET /healthz` isteğine `{"status":"ok"}` döner. Yalnızca ağ geçidinin çalıştığını söyler, servisleri denemez. Anahtar taşıyan istekler her zamanki gibi yönlendirilir.
+
 ## Sınırlar
 
 - **macOS'ta denenmedi.** Geliştirme Linux'ta yapıldı. Kod `aarch64-apple-darwin` hedefi için `cargo clippy` denetiminden geçti, ancak Mac'te bağlanıp çalıştırılmadı. Platforma özgü kod yoktur.
 - TLS yoktur: istemciler `http://` ile bağlanır, servisler de yalnızca `http://` olabilir. Anahtarlar açık gittiği için `127.0.0.1` dışında dinlerken önüne TLS sonlandıran bir sunucu koymanız gerekir. Program bu durumda uyarı yazar.
-- Yalnızca HTTP/1.1 desteklenir. HTTP/2, gRPC, WebSocket ve trailer başlıkları yoktur.
-- Her anahtar bütün yollara erişebilir, anahtara göre yol izni yoktur.
-- Hız sınırı bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz. Yanlış anahtarla yapılan denemeler sınırlanmaz.
-- Yapılandırma yalnızca başlangıçta okunur. Değişiklik için programı yeniden başlatmanız gerekir.
+- Yalnızca HTTP/1.1 desteklenir. HTTP/2, gRPC ve trailer başlıkları yoktur. WebSocket dışındaki protokol yükseltmeleri geçmez.
+- Hız sınırı bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz.
+- `failed_key_limit` istemciyi bağlantının adresinden tanır, `X-Forwarded-For` değerine bakmaz. Başka bir vekil sunucunun arkasında bütün istemcileri birlikte engelleyebilir.
+- Ayar dosyası kendiliğinden izlenmez, yeniden okumak için `SIGHUP` gönderilmelidir.
 - `strip_prefix` açıkken yalnızca `/` ile başlayan `Location` değerleri çevrilir. Tam adresler (`http://...`), çerez yolları ve sayfaların içindeki bağlantılar değişmez.
 - `strip_prefix`, servisin ön ekten habersiz olduğunu varsayar. Servis yönlendirmelerine ön eki kendisi ekliyorsa istemciye iki kez eklenmiş yol gider (`/s/login` yerine `/s/s/login`). Böyle bir servis için `strip_prefix` kapatılmalı ya da servisin taban yolu ayarı boş bırakılmalıdır.
-- Tarayıcıların CORS ön istekleri (`OPTIONS`) anahtar taşımadığı için 401 alır. Başka kaynaktaki bir web sayfasından doğrudan kullanılamaz.
+- CORS ayarı olmayan yollarda ve listede olmayan kaynaklarda tarayıcı ön istekleri 401 alır. İzin verilen kaynaklar için istek yöntemi ve başlıkları ayrıca kısıtlanamaz.
+- Tarayıcılar WebSocket açarken `X-API-Key` gönderemez. Bu yüzden WebSocket yalnızca başlık ekleyebilen istemcilerle kullanılabilir.
+- Sessiz kalan WebSocket bağlantısı `upstream_timeout_ms` ile `stream_idle_timeout_ms` toplamı kadar sonra kapanır, ping gönderilmesi yeterlidir. Program kapanırken açık WebSocket bağlantıları beklenmez.
 - Boşta kalan keep-alive bağlantıları 15 saniye sonra kapatılır.
 - İsteği gönderip yazma yönünü kapatan istemciler (bazı `nc` sürümleri gibi) ayrılmış sayılır ve yanıt alamayabilir.
 - Anahtarın `name` alanı günlükte görünür, oraya gizli bir değer yazılmamalıdır.
-- Bir yolun tek hedefi vardır. Yük dağıtma, sağlık kontrolü ve yeniden deneme ayarı yoktur.
+- Hedefler düzenli aralıklarla yoklanmaz. Bir hedefin ulaşılamadığı ancak ona istek gönderilirken anlaşılır, bağlantıyı kabul edip hata döndüren hedef sırada kalır. Ağırlık ve oturum bağlama yoktur.
 - `upstream_timeout_ms` istek gövdesinin gönderilmesini de kapsar. Yavaş ve büyük yüklemeler için artırılması gerekir.
 - Servis gövdeyi okumadan yanıt verip bağlantıyı kapatırsa istemci servisin yanıtı yerine 502 görebilir.
 - Tamamen durmayıp çok yavaş ilerleyen istemciler için toplam süre sınırı yoktur, yalnızca `max_connections` ile sınırlanırlar.

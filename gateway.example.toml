@@ -11,6 +11,14 @@ stream_idle_timeout_ms = 60000
 # Kapanırken süren isteklere tanınan süre. Varsayılan: 10 sn
 shutdown_timeout_ms = 10000
 
+# Anahtarsız GET /healthz isteğine 200 döner. Varsayılan: true
+health_check = true
+
+# Bir adresten (IPv6'da /64 ağından) gelen yanlış anahtarları sınırlar. Yazılmazsa kapalıdır.
+# Sınır dolunca o adresten gelen doğru anahtarlar da bekler. Önünde başka bir vekil sunucu
+# varsa bütün istemciler tek adresten görünür, o durumda kullanılmamalıdır.
+failed_key_limit = { requests_per_second = 0.1, burst = 10 }
+
 # Her anahtar için ayrı ayrı uygulanır.
 [rate_limit]
 requests_per_second = 5
@@ -21,9 +29,19 @@ name = "ornek"
 # "ornek-anahtar-gercekte-kullanmayin" metninin özeti. Kendi özetiniz: citadel-gateway hash-key
 sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
 
+# İsteğe bağlı: anahtar yalnızca bu yolları kullanabilir. Yazılmazsa bütün yollar açıktır.
+# allowed_prefixes = ["/users", "/api/files/ortak"]
+# İsteğe bağlı: yalnızca bu anahtar için hız sınırı.
+# rate_limit = { requests_per_second = 50, burst = 100 }
+
 [[routes]]
 prefix = "/users"
-upstream = "http://127.0.0.1:9001"
+# Birden çok hedef sırayla kullanılır. Tek hedef için: upstream = "http://127.0.0.1:9001"
+upstreams = ["http://127.0.0.1:9001", "http://127.0.0.1:9003"]
+# İsteğe bağlı: tarayıcıdaki sayfaların bu yolu kullanabilmesi için.
+# cors = { allowed_origins = ["https://app.example"], allow_credentials = false }
+# İsteğe bağlı: WebSocket bağlantılarına izin verir. Varsayılan: false
+# websocket = true
 
 [[routes]]
 prefix = "/api/files"
