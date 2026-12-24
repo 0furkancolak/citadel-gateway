@@ -159,9 +159,24 @@ fn safe_problem(message: &str) -> String {
         .find(|kind| message.starts_with(kind));
     // The expectation comes last and from our own types; everything before it may be quoted.
     match (kind, message.rsplit_once(", expected ")) {
-        (Some(kind), Some((_, expected))) => format!("{kind}, expected {expected}"),
+        (Some(kind), Some((_, expected))) => format!("{kind}, expected {}", in_plain_words(expected)),
         (Some(kind), None) => kind.to_owned(),
         (None, _) => "invalid syntax or value".to_owned(),
+    }
+}
+
+/// Serde describes expectations with Rust type names, which mean little to the config's author.
+fn in_plain_words(expected: &str) -> &str {
+    match expected {
+        "a string" => "text in quotes",
+        "a boolean" => "true or false",
+        "a sequence" => "a list of `[[...]]` sections",
+        "f64" => "a number",
+        "u64" => "a whole number of at least 0",
+        "a nonzero u64" => "a whole number of at least 1",
+        "a nonzero u32" => "a whole number from 1 to 4294967295",
+        _ if expected.starts_with("struct ") => "a section with named fields",
+        known_field_names => known_field_names,
     }
 }
 

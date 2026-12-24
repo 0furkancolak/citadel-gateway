@@ -140,7 +140,7 @@ fn a_key_in_the_wrong_place_is_never_echoed() {
 #[test]
 fn errors_name_the_known_field_and_what_it_expects() {
     let message = parse("keys = \"oops\"").unwrap_err();
-    assert_eq!(message, "line 1, `keys`: invalid type, expected a sequence");
+    assert_eq!(message, "line 1, `keys`: invalid type, expected a list of `[[...]]` sections");
 }
 
 #[test]
@@ -176,4 +176,26 @@ fn a_host_name_in_listen_is_explained() {
     assert!(message.starts_with("line 1, `listen`: "), "{message}");
     assert!(message.contains("IP address and port"), "{message}");
     assert!(!message.contains("localhost"), "{message}");
+}
+
+#[test]
+fn expectations_are_written_for_people_not_as_rust_types() {
+    let limit = "rate_limit = { requests_per_second = 1, burst = 1 }\n";
+    let cases = [
+        ("listen = 5".to_owned(), "text in quotes"),
+        ("max_connections = 0".to_owned(), "a whole number from 1 to 4294967295"),
+        ("max_connections = 5000000000".to_owned(), "a whole number from 1 to 4294967295"),
+        ("max_body_bytes = -1".to_owned(), "a whole number of at least 0"),
+        ("upstream_timeout_ms = 0".to_owned(), "a whole number of at least 1"),
+        ("rate_limit = 5".to_owned(), "a section with named fields"),
+        ("rate_limit = []".to_owned(), "a section with named fields"),
+        ("rate_limit = { requests_per_second = \"x\" }".to_owned(), "a number"),
+        (format!("{limit}keys = 5"), "a list of `[[...]]` sections"),
+        (format!("{limit}keys = [5]"), "a section with named fields"),
+        (format!("{limit}keys = []\nroutes = [{{ strip_prefix = 5 }}]"), "true or false"),
+    ];
+    for (text, expected) in cases {
+        let message = parse(&text).unwrap_err();
+        assert!(message.ends_with(&format!(", expected {expected}")), "{text}\n{message}");
+    }
 }

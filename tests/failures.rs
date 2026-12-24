@@ -277,3 +277,24 @@ fn a_taken_address_is_named_in_the_error() {
     let message = String::from_utf8(output.stderr).unwrap();
     assert!(message.contains(&format!("cannot listen on {address}")), "{message}");
 }
+
+#[test]
+fn usage_errors_exit_with_2_and_other_failures_with_1() {
+    for arguments in [&[][..], &["--unknown"], &["a.toml", "b.toml"], &["--version", "extra"]] {
+        let output = gateway_command().args(arguments).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert!(String::from_utf8(output.stderr).unwrap().contains("Usage:"), "{arguments:?}");
+    }
+    let missing_file = gateway_command().arg("/nonexistent/gateway.toml").output().unwrap();
+    assert_eq!(missing_file.status.code(), Some(1));
+}
+
+#[test]
+fn the_version_is_printed() {
+    let expected = format!("citadel-gateway {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V"] {
+        let output = gateway_command().arg(flag).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}

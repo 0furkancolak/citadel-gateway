@@ -37,11 +37,12 @@ upstream = "http://127.0.0.1:9002"
 strip_prefix = true
 ```
 
-Örnek yapılandırmayı bir dosya sunucusuyla deneyebilirsiniz:
+Örnek yapılandırmayı bir dosya sunucusuyla deneyebilirsiniz. Dosyalar ayrı bir dizinden sunulur, böylece `anahtar.txt` dışarı açılmaz:
 
 ```sh
-echo merhaba > a.txt
-python3 -m http.server 9002 --bind 127.0.0.1 &
+mkdir -p site
+echo merhaba > site/a.txt
+python3 -m http.server 9002 --bind 127.0.0.1 -d site &
 ./target/release/citadel-gateway gateway.example.toml &
 curl -i -H 'X-API-Key: ornek-anahtar-gercekte-kullanmayin' http://127.0.0.1:8080/api/files/a.txt
 ```
@@ -65,6 +66,8 @@ listening on http://127.0.0.1:8080
 ```
 
 Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır. İkinci bir sinyal bu süreyi beklemeden kapatır.
+
+Çıkış kodları: 0 başarılı, 1 çalışma veya yapılandırma hatası, 2 yanlış kullanım. Sürümü `--version` ile görebilirsiniz.
 
 Günlükteki süre, isteğin alınmasından yanıt başlıklarının hazır olmasına kadar geçer. Gövdenin aktarımı bu süreye dahil değildir.
 
@@ -120,6 +123,7 @@ Testleri `cargo test` ile çalıştırabilirsiniz. Uçtan uca testler derlenen p
 - Hız sınırı bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz. Yanlış anahtarla yapılan denemeler sınırlanmaz.
 - Yapılandırma yalnızca başlangıçta okunur. Değişiklik için programı yeniden başlatmanız gerekir.
 - `strip_prefix` açıkken yalnızca `/` ile başlayan `Location` değerleri çevrilir. Tam adresler (`http://...`), çerez yolları ve sayfaların içindeki bağlantılar değişmez.
+- `strip_prefix`, servisin ön ekten habersiz olduğunu varsayar. Servis yönlendirmelerine ön eki kendisi ekliyorsa istemciye iki kez eklenmiş yol gider (`/s/login` yerine `/s/s/login`). Böyle bir servis için `strip_prefix` kapatılmalı ya da servisin taban yolu ayarı boş bırakılmalıdır.
 - Tarayıcıların CORS ön istekleri (`OPTIONS`) anahtar taşımadığı için 401 alır. Başka kaynaktaki bir web sayfasından doğrudan kullanılamaz.
 - Boşta kalan keep-alive bağlantıları 15 saniye sonra kapatılır.
 - İsteği gönderip yazma yönünü kapatan istemciler (bazı `nc` sürümleri gibi) ayrılmış sayılır ve yanıt alamayabilir.
