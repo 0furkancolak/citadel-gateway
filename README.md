@@ -1,5 +1,120 @@
 # api-gateway
 
-Hız sınırı, anahtar kontrolü ve yönlendirme yapar.
+HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API anahtarını kontrol eder, anahtar başına hız sınırı uygular ve isteği yoluna göre doğru servise iletir. İstek ve yanıt gövdeleri belleğe toplanmadan akar.
 
-Henüz yazılmadı. Görev tanımı: [TASK.md](TASK.md)
+## Çalıştırma
+
+Rust'ın güncel kararlı sürümü yeterlidir.
+
+```sh
+cargo build --release
+```
+
+Yeni bir anahtar üretip özetini şöyle alabilirsiniz. Anahtar standart girdiden okunduğu için kabuk geçmişine ve süreç listesine düşmez:
+
+```sh
+umask 077
+openssl rand -hex 32 > anahtar.txt
+./target/release/api-gateway hash-key < anahtar.txt
+```
+
+Çıkan özeti yapılandırma dosyasındaki `sha256` alanına yazabilirsiniz. Bütün ayarlar [gateway.example.toml](gateway.example.toml) dosyasında açıklamalarıyla bulunur. En kısa hali:
+
+```toml
+[rate_limit]
+requests_per_second = 5
+burst = 10
+
+[[keys]]
+name = "mobil"
+sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
+# İsteğe bağlı, yalnızca bu anahtar için:
+rate_limit = { requests_per_second = 50, burst = 100 }
+
+[[routes]]
+prefix = "/api/files"
+upstream = "http://127.0.0.1:9002"
+strip_prefix = true
+```
+
+Örnek yapılandırmayı bir dosya sunucusuyla deneyebilirsiniz:
+
+```sh
+echo merhaba > a.txt
+python3 -m http.server 9002 --bind 127.0.0.1 &
+./target/release/api-gateway gateway.example.toml &
+curl -i -H 'X-API-Key: ornek-anahtar-gercekte-kullanmayin' http://127.0.0.1:8080/api/files/a.txt
+```
+
+```
+HTTP/1.1 200 OK
+server: SimpleHTTP/0.6 Python/3.13.18
+content-type: text/plain
+content-length: 8
+
+merhaba
+```
+
+Ağ geçidinin kendi çıktısı:
+
+```
+listening on http://127.0.0.1:8080
+200 GET /api/files/a.txt client=ornek 4ms
+401 GET /api/files/a.txt client=- 0ms
+429 GET /api/files/a.txt client=ornek 0ms
+```
+
+Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır.
+
+## Nasıl çalışır
+
+Her istek sırayla şu adımlardan geçer:
+
+1. **Anahtar:** `X-API-Key` değerinin SHA-256 özeti, kayıtlı bütün özetlerle sabit zamanda karşılaştırılır. Yapılandırmada yalnızca özet durur.
+2. **Hız sınırı:** Her anahtarın kendi jeton kovası vardır. `burst` kadar istek bir anda geçebilir, kova saniyede `requests_per_second` hızıyla dolar.
+3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e` gibi kodlanmış halleri dahil) reddedilir.
+4. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir.
+
+HTTP ayrıştırmasını `hyper` yapar.
+
+Ağ geçidinin kendi yanıtları `{"error":"..."}` biçimindedir:
+
+| Kod | Anlamı |
+| --- | --- |
+| 400 | Yolda `..` var veya gövde bozuk |
+| 401 | Anahtar yok, yanlış veya birden fazla |
+| 404 | Yola uyan kural yok |
+| 408 | İstemci gövdeyi zamanında göndermedi |
+| 413 | Gövde `max_body_bytes` sınırını aşıyor |
+| 429 | Hız sınırı doldu; `Retry-After` kaç saniye bekleneceğini söyler |
+| 502 | Servise ulaşılamadı veya yanıtı bozuk |
+| 504 | Servis `upstream_timeout_ms` içinde yanıta başlamadı |
+
+Yanıt akmaya başladıktan sonra servis `stream_idle_timeout_ms` boyunca susarsa bağlantı kesilir. Durum kodu gönderilmiş olduğu için istemci bunu yarım kalmış yanıt olarak görür.
+
+Kodun düzeni:
+
+| Dosya | Görevi |
+| --- | --- |
+| `server.rs`, `lingering.rs` | Bağlantıları kabul etme ve düzgün kapatma |
+| `proxy.rs` | Bir isteğin izlediği yol |
+| `keys.rs`, `rate_limit.rs`, `routes.rs`, `headers.rs` | Yukarıdaki dört adım |
+| `body.rs` | Akan gövdelerde boyut ve sessizlik sınırı |
+| `reply.rs`, `log.rs`, `config.rs` | Hata yanıtları, günlük, yapılandırma |
+
+Testleri `cargo test` ile çalıştırabilirsiniz. Uçtan uca testler derlenen programı başlatır ve yerel sahte servislerle konuşur, dış internete çıkmaz.
+
+## Sınırlar
+
+- **macOS'ta denenmedi.** Geliştirme Linux'ta yapıldı. Kod `aarch64-apple-darwin` hedefi için `cargo clippy` denetiminden geçti, ancak Mac'te bağlanıp çalıştırılmadı. Platforma özgü kod yoktur.
+- TLS yoktur: istemciler `http://` ile bağlanır, servisler de yalnızca `http://` olabilir. Anahtarlar açık gittiği için `127.0.0.1` dışında dinlerken önüne TLS sonlandıran bir sunucu koymanız gerekir. Program bu durumda uyarı yazar.
+- Yalnızca HTTP/1.1 desteklenir. HTTP/2, gRPC, WebSocket ve trailer başlıkları yoktur.
+- Her anahtar bütün yollara erişebilir, anahtara göre yol izni yoktur.
+- Hız sınırı bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz. Yanlış anahtarla yapılan denemeler sınırlanmaz.
+- Yapılandırma yalnızca başlangıçta okunur. Değişiklik için programı yeniden başlatmanız gerekir.
+- Bir yolun tek hedefi vardır. Yük dağıtma, sağlık kontrolü ve yeniden deneme ayarı yoktur.
+- `upstream_timeout_ms` istek gövdesinin gönderilmesini de kapsar. Yavaş ve büyük yüklemeler için artırılması gerekir.
+- Servis gövdeyi okumadan yanıt verip bağlantıyı kapatırsa istemci servisin yanıtı yerine 502 görebilir.
+- Yanıtı çok yavaş okuyan istemciler için süre sınırı yoktur, yalnızca `max_connections` ile sınırlanırlar.
+- Gelen `X-Forwarded-For` değerine güvenilip güvenilmeyeceğini servis kendisi belirlemelidir. Ağ geçidinin eklediği adres her zaman sondakidir.
+- Özetler tuzsuz SHA-256'dır. Rastgele üretilmiş uzun anahtarlar için uygundur, tahmin edilebilir parolalar için uygun değildir.
