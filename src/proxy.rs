@@ -3,6 +3,7 @@
 use std::error::Error;
 use std::io;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
@@ -29,8 +30,10 @@ const HEALTH_PATH: &str = "/healthz";
 const MAX_CONNECT_TIME: Duration = Duration::from_secs(3);
 
 pub struct Gateway {
+    pub client_stall_limit: Duration,
+    pub shutdown_timeout: Duration,
     keys: KeyRing,
-    failed_keys: Option<FailedKeys>,
+    failed_keys: Option<Arc<FailedKeys>>,
     health_check: bool,
     routes: Vec<Route>,
     max_body_bytes: u64,
@@ -50,14 +53,27 @@ impl Gateway {
     pub fn new(config: Config) -> Self {
         Self {
             http: http_client(config.upstream_timeout()),
+            client_stall_limit: config.client_stall_limit(),
+            shutdown_timeout: config.shutdown_timeout(),
             max_body_bytes: config.max_body_bytes,
             upstream_timeout: config.upstream_timeout(),
             stream_idle_timeout: config.stream_idle_timeout(),
             keys: KeyRing::new(config.keys, config.rate_limit),
-            failed_keys: config.failed_key_limit.map(FailedKeys::new),
+            failed_keys: config.failed_key_limit.map(|limit| Arc::new(FailedKeys::new(limit))),
             health_check: config.health_check,
             routes: config.routes,
         }
+    }
+
+    /// A gateway for a changed config that remembers who used how much of which limit.
+    pub fn succeeded_by(&self, mut config: Config) -> Self {
+        let keys = self.keys.succeeded_by(std::mem::take(&mut config.keys), config.rate_limit);
+        let mut successor = Self { keys, ..Self::new(config) };
+        if let (Some(old), Some(new)) = (&self.failed_keys, &mut successor.failed_keys) {
+            old.change_limit(new.limit(), Instant::now());
+            *new = old.clone();
+        }
+        successor
     }
 
     pub async fn handle(&self, request: Request<Incoming>, peer: IpAddr) -> Response<ReplyBody> {

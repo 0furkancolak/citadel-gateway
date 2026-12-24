@@ -40,3 +40,15 @@ fn an_earlier_timestamp_does_not_refill_twice() {
     assert!(bucket.take(start).is_err());
     assert!(bucket.take(later).is_err());
 }
+
+#[test]
+fn a_changed_limit_keeps_the_level_but_not_more_than_the_new_burst() {
+    let (bucket, start) = bucket(1.0, 5);
+    assert_eq!(bucket.take(start), Ok(()));
+    bucket.change_limit(RateLimit::for_tests(1.0, 2), start);
+    assert_eq!(bucket.take(start), Ok(()));
+    assert_eq!(bucket.take(start), Ok(()));
+    assert!(bucket.take(start).is_err());
+    bucket.change_limit(RateLimit::for_tests(4.0, 100), start);
+    assert_eq!(bucket.take(start), Err(Duration::from_millis(250)));
+}

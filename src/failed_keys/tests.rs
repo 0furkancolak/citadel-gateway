@@ -46,6 +46,6 @@ fn the_number_of_tracked_addresses_is_bounded() {
     for number in 0..MAX_TRACKED_ADDRESSES as u32 + 50 {
         failed.record(std::net::Ipv4Addr::from_bits(number).into(), now);
     }
-    assert_eq!(failed.buckets().len(), MAX_TRACKED_ADDRESSES);
+    assert_eq!(failed.attempts().buckets.len(), MAX_TRACKED_ADDRESSES);
     assert!(failed.check(persistent, now).is_err(), "the worst offender must be kept");
 }

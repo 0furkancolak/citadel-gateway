@@ -16,19 +16,31 @@ const MAX_TRACKED_ADDRESSES: usize = 10_000;
 /// One IPv6 customer usually controls a whole /64 network.
 const IPV6_NETWORK_MASK: u128 = !(u64::MAX as u128);
 
-pub struct FailedKeys {
+pub struct FailedKeys(Mutex<Attempts>);
+
+struct Attempts {
     limit: RateLimit,
-    buckets: Mutex<HashMap<IpAddr, TokenBucket>>,
+    buckets: HashMap<IpAddr, TokenBucket>,
 }
 
 impl FailedKeys {
     pub fn new(limit: RateLimit) -> Self {
-        Self { limit, buckets: Mutex::default() }
+        Self(Mutex::new(Attempts { limit, buckets: HashMap::new() }))
+    }
+
+    pub fn limit(&self) -> RateLimit {
+        self.attempts().limit
+    }
+
+    pub fn change_limit(&self, limit: RateLimit, now: Instant) {
+        let mut attempts = self.attempts();
+        attempts.limit = limit;
+        attempts.buckets.values().for_each(|bucket| bucket.change_limit(limit, now));
     }
 
     /// Fails while the address has used up its wrong attempts.
     pub fn check(&self, address: IpAddr, now: Instant) -> Result<(), Duration> {
-        match self.buckets().get(&network_of(address)) {
+        match self.attempts().buckets.get(&network_of(address)) {
             Some(bucket) => bucket.check(now),
             None => Ok(()),
         }
@@ -36,17 +48,18 @@ impl FailedKeys {
 
     pub fn record(&self, address: IpAddr, now: Instant) {
         let network = network_of(address);
-        let mut buckets = self.buckets();
+        let mut attempts = self.attempts();
+        let Attempts { limit, buckets } = &mut *attempts;
         if !buckets.contains_key(&network) && buckets.len() >= MAX_TRACKED_ADDRESSES {
-            make_room(&mut buckets, now);
+            make_room(buckets, now);
         }
-        let bucket = buckets.entry(network).or_insert_with(|| TokenBucket::new(self.limit));
+        let bucket = buckets.entry(network).or_insert_with(|| TokenBucket::new(*limit));
         // An empty bucket needs no further punishment.
         let _ = bucket.take(now);
     }
 
-    fn buckets(&self) -> MutexGuard<'_, HashMap<IpAddr, TokenBucket>> {
-        self.buckets.lock().unwrap_or_else(PoisonError::into_inner)
+    fn attempts(&self) -> MutexGuard<'_, Attempts> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

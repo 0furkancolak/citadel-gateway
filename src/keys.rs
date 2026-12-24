@@ -2,6 +2,8 @@
 
 use std::fmt;
 use std::io::{self, Read};
+use std::sync::Arc;
+use std::time::Instant;
 
 use hyper::header::{HeaderMap, HeaderName};
 use serde::Deserialize;
@@ -70,7 +72,7 @@ fn decode_hash(text: &str) -> Option<[u8; HASH_BYTES]> {
 /// A caller known by its key, together with its own rate limit state.
 pub struct Client {
     pub name: String,
-    pub bucket: TokenBucket,
+    pub bucket: Arc<TokenBucket>,
     hash: KeyHash,
     allowed_prefixes: Option<Vec<PathPrefix>>,
 }
@@ -91,11 +93,25 @@ impl KeyRing {
     pub fn new(keys: Vec<KeyConfig>, default_limit: RateLimit) -> Self {
         let clients = keys.into_iter().map(|key| Client {
             name: key.name,
-            bucket: TokenBucket::new(key.rate_limit.unwrap_or(default_limit)),
+            bucket: Arc::new(TokenBucket::new(key.rate_limit.unwrap_or(default_limit))),
             hash: key.sha256,
             allowed_prefixes: key.allowed_prefixes,
         });
         Self(clients.collect())
+    }
+
+    /// Like `new`, but keys that existed before keep their rate limit state.
+    pub fn succeeded_by(&self, keys: Vec<KeyConfig>, default_limit: RateLimit) -> Self {
+        let now = Instant::now();
+        let limits: Vec<RateLimit> = keys.iter().map(|key| key.rate_limit.unwrap_or(default_limit)).collect();
+        let mut successor = Self::new(keys, default_limit);
+        for (client, limit) in successor.0.iter_mut().zip(limits) {
+            if let Some(known) = self.0.iter().find(|known| known.hash == client.hash) {
+                known.bucket.change_limit(limit, now);
+                client.bucket = known.bucket.clone();
+            }
+        }
+        successor
     }
 
     /// Finds the caller. A request with several key headers is ambiguous and matches nobody.

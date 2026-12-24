@@ -7,12 +7,14 @@ mod cors;
 mod failed_keys;
 mod headers;
 mod keys;
+mod live;
 mod log;
 mod proxy;
 mod rate_limit;
 mod reply;
 mod routes;
 mod server;
+mod signals;
 mod targets;
 
 use std::path::Path;
@@ -35,7 +37,7 @@ fn main() -> ExitCode {
         ["--help" | "-h"] => print(USAGE),
         ["--version" | "-V"] => print(VERSION),
         ["hash-key"] => report(keys::print_hash_of_stdin_key()),
-        [path] if !path.starts_with('-') => report(serve(Path::new(path))),
+        [path] if !path.starts_with('-') => report(server::run(Path::new(path))),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(USAGE_ERROR)
@@ -56,9 +58,4 @@ fn report(outcome: Result<(), String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn serve(config_path: &Path) -> Result<(), String> {
-    let config = config::load(config_path)?;
-    server::run(config)
 }

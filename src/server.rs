@@ -1,8 +1,9 @@
-//! Accepts connections and shuts down cleanly on Ctrl-C or SIGTERM.
+//! Accepts connections, and reloads or shuts down cleanly when a signal asks for it.
 
 use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,14 +13,14 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
-use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
 use crate::client_stream::ClientStream;
-use crate::config::Config;
+use crate::config::{self, Config};
+use crate::live::LiveGateway;
 use crate::log;
-use crate::proxy::Gateway;
+use crate::signals::{Demand, Signals};
 
 /// Also closes idle keep-alive connections, because the next request's headers never arrive.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
@@ -27,37 +28,38 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 /// Running out of file descriptors fails every accept; retrying at once would spin.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
-pub fn run(config: Config) -> Result<(), String> {
+pub fn run(config_path: &Path) -> Result<(), String> {
+    let config = config::load(config_path)?;
     let runtime = Runtime::new().map_err(|error| format!("cannot start: {error}"))?;
-    let outcome = runtime.block_on(serve(config));
+    let outcome = runtime.block_on(serve(config_path, config));
     // A DNS lookup that hangs on a blocking thread must not keep the process alive.
     runtime.shutdown_background();
     outcome
 }
 
-async fn serve(config: Config) -> Result<(), String> {
-    let mut shutdown =
-        ShutdownSignals::register().map_err(|error| format!("cannot handle signals: {error}"))?;
+async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
+    let mut signals = Signals::register().map_err(|error| format!("cannot handle signals: {error}"))?;
     let listener = listen(config.listen)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", config.listen))?;
 
     let slots = Arc::new(Semaphore::new(config.max_connections() as usize));
-    let stall_limit = config.client_stall_limit();
-    let shutdown_timeout = config.shutdown_timeout();
-    let gateway = Arc::new(Gateway::new(config));
+    let gateway = Arc::new(LiveGateway::new(config_path.to_owned(), config));
     let connections = GracefulShutdown::new();
     loop {
         tokio::select! {
             (stream, peer, slot) = accept(&listener, &slots) => {
-                let stream = ClientStream::new(stream, stall_limit);
+                let stream = ClientStream::new(stream, gateway.current().client_stall_limit);
                 spawn_connection(stream, peer, slot, &gateway, &connections);
             }
-            () = shutdown.received() => break,
+            demand = signals.next() => match demand {
+                Demand::ReloadConfig => gateway.reload(),
+                Demand::Stop => break,
+            },
         }
     }
     drop(listener);
-    drain(connections, shutdown_timeout, shutdown).await;
+    drain(connections, gateway.current().shutdown_timeout, signals).await;
     Ok(())
 }
 
@@ -96,13 +98,13 @@ fn spawn_connection(
     stream: ClientStream,
     peer: SocketAddr,
     slot: Option<OwnedSemaphorePermit>,
-    gateway: &Arc<Gateway>,
+    gateway: &Arc<LiveGateway>,
     connections: &GracefulShutdown,
 ) {
     let gateway = gateway.clone();
     let service = service_fn(move |request| {
         let gateway = gateway.clone();
-        async move { Ok::<_, Infallible>(gateway.handle(request, peer.ip()).await) }
+        async move { Ok::<_, Infallible>(gateway.current().handle(request, peer.ip()).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -120,29 +122,11 @@ fn spawn_connection(
     });
 }
 
-async fn drain(connections: GracefulShutdown, limit: Duration, mut shutdown: ShutdownSignals) {
+async fn drain(connections: GracefulShutdown, limit: Duration, mut signals: Signals) {
     log::info("shutting down");
     tokio::select! {
         () = connections.shutdown() => {}
         () = sleep(limit) => log::problem("some requests did not finish in time and were cut"),
-        () = shutdown.received() => log::problem("second signal: running requests were cut"),
-    }
-}
-
-struct ShutdownSignals {
-    interrupt: Signal,
-    terminate: Signal,
-}
-
-impl ShutdownSignals {
-    fn register() -> io::Result<Self> {
-        Ok(Self { interrupt: signal(SignalKind::interrupt())?, terminate: signal(SignalKind::terminate())? })
-    }
-
-    async fn received(&mut self) {
-        tokio::select! {
-            _ = self.interrupt.recv() => {}
-            _ = self.terminate.recv() => {}
-        }
+        () = signals.stop() => log::problem("second signal: running requests were cut"),
     }
 }

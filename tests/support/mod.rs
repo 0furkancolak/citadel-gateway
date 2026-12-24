@@ -109,7 +109,7 @@ pub struct Gateway {
     process: Child,
     pub address: SocketAddr,
     output: Arc<Mutex<String>>,
-    _config: TempFile,
+    config: TempFile,
 }
 
 impl Gateway {
@@ -124,8 +124,8 @@ impl Gateway {
         let output = Arc::new(Mutex::new(String::new()));
         collect_lines(process.stdout.take().unwrap(), output.clone());
         collect_lines(process.stderr.take().unwrap(), output.clone());
-        let address = wait_for_address(&output);
-        Self { process, address, output, _config: config }
+        let address = wait_for_address(&mut process, &output);
+        Self { process, address, output, config }
     }
 
     pub fn output(&self) -> String {
@@ -143,6 +143,15 @@ impl Gateway {
     pub fn signal(&self, signal: &str) {
         let pid = self.process.id().to_string();
         assert!(Command::new("kill").args([signal, &pid]).status().unwrap().success());
+    }
+
+    /// Replaces the config file, asks for a reload and waits for the outcome.
+    pub fn reload_with(&self, toml: &str, outcome: &str) {
+        let count = || self.output().matches(outcome).count();
+        let before = count();
+        fs::write(&self.config.0, toml).unwrap();
+        self.signal("-HUP");
+        wait_until(outcome, || count() > before);
     }
 
     pub fn wait_for_exit(&mut self) -> ExitStatus {
@@ -192,7 +201,7 @@ fn collect_lines(source: impl Read + Send + 'static, output: Arc<Mutex<String>>)
     });
 }
 
-fn wait_for_address(output: &Mutex<String>) -> SocketAddr {
+fn wait_for_address(process: &mut Child, output: &Mutex<String>) -> SocketAddr {
     let mut address = None;
     wait_until("listening line", || {
         address = output
@@ -201,6 +210,8 @@ fn wait_for_address(output: &Mutex<String>) -> SocketAddr {
             .lines()
             .find_map(|line| line.strip_prefix("listening on http://"))
             .and_then(|text| text.parse().ok());
+        let exited = process.try_wait().unwrap();
+        assert!(address.is_some() || exited.is_none(), "the gateway did not start");
         address.is_some()
     });
     address.unwrap()

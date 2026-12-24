@@ -20,6 +20,12 @@ pub struct RateLimit {
     burst: NonZeroU32,
 }
 
+impl RateLimit {
+    fn capacity(self) -> f64 {
+        f64::from(self.burst.get())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(try_from = "f64")]
 struct RequestsPerSecond(f64);
@@ -43,40 +49,43 @@ impl RateLimit {
 }
 
 pub struct TokenBucket {
-    tokens_per_second: f64,
-    capacity: f64,
     level: Mutex<Level>,
 }
 
 struct Level {
+    limit: RateLimit,
     tokens: f64,
     updated: Instant,
 }
 
 impl TokenBucket {
     pub fn new(limit: RateLimit) -> Self {
-        let capacity = f64::from(limit.burst.get());
-        Self {
-            tokens_per_second: limit.requests_per_second.0,
-            capacity,
-            level: Mutex::new(Level { tokens: capacity, updated: Instant::now() }),
-        }
+        let level = Level { limit, tokens: limit.capacity(), updated: Instant::now() };
+        Self { level: Mutex::new(level) }
+    }
+
+    /// Keeps the tokens that are left, so a changed limit does not forgive past requests.
+    pub fn change_limit(&self, limit: RateLimit, now: Instant) {
+        let mut level = self.refilled(now);
+        level.limit = limit;
+        level.tokens = level.tokens.min(limit.capacity());
     }
 
     /// Like `take`, but leaves the token in place.
     pub fn check(&self, now: Instant) -> Result<(), Duration> {
-        self.refilled(now).wait_for_token(self.tokens_per_second)
+        self.refilled(now).wait_for_token()
     }
 
     /// How much of the burst is available, from 0 to 1.
     pub fn fill_ratio(&self, now: Instant) -> f64 {
-        self.refilled(now).tokens / self.capacity
+        let level = self.refilled(now);
+        level.tokens / level.limit.capacity()
     }
 
     /// Takes one token, or returns how long the caller has to wait for the next one.
     pub fn take(&self, now: Instant) -> Result<(), Duration> {
         let mut level = self.refilled(now);
-        level.wait_for_token(self.tokens_per_second)?;
+        level.wait_for_token()?;
         level.tokens -= 1.0;
         Ok(())
     }
@@ -84,17 +93,18 @@ impl TokenBucket {
     fn refilled(&self, now: Instant) -> MutexGuard<'_, Level> {
         let mut level = self.level.lock().unwrap_or_else(PoisonError::into_inner);
         let elapsed = now.saturating_duration_since(level.updated).as_secs_f64();
-        level.tokens = (level.tokens + elapsed * self.tokens_per_second).min(self.capacity);
+        let refilled = level.tokens + elapsed * level.limit.requests_per_second.0;
+        level.tokens = refilled.min(level.limit.capacity());
         level.updated = level.updated.max(now);
         level
     }
 }
 
 impl Level {
-    fn wait_for_token(&self, tokens_per_second: f64) -> Result<(), Duration> {
+    fn wait_for_token(&self) -> Result<(), Duration> {
         if self.tokens < 1.0 {
             let missing = 1.0 - self.tokens;
-            return Err(Duration::from_secs_f64(missing / tokens_per_second));
+            return Err(Duration::from_secs_f64(missing / self.limit.requests_per_second.0));
         }
         Ok(())
     }
