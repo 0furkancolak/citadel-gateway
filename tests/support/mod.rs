@@ -88,7 +88,7 @@ impl TempFile {
     pub fn new(content: &str) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("api-gateway-test-{}-{number}.toml", std::process::id());
+        let name = format!("citadel-gateway-test-{}-{number}.toml", std::process::id());
         let path = std::env::temp_dir().join(name);
         fs::write(&path, content).unwrap();
         Self(path)
@@ -102,7 +102,7 @@ impl Drop for TempFile {
 }
 
 pub fn gateway_command() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_api-gateway"))
+    Command::new(env!("CARGO_BIN_EXE_citadel-gateway"))
 }
 
 pub struct Gateway {

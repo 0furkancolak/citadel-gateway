@@ -17,8 +17,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage:
-  api-gateway <config.toml>   start the gateway
-  api-gateway hash-key        read an API key from stdin, print its SHA-256 for the config";
+  citadel-gateway <config.toml>   start the gateway
+  citadel-gateway hash-key        read an API key from stdin, print its SHA-256 for the config";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();

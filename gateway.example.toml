@@ -18,7 +18,7 @@ burst = 10
 
 [[keys]]
 name = "ornek"
-# "ornek-anahtar-gercekte-kullanmayin" metninin özeti. Kendi özetiniz: api-gateway hash-key
+# "ornek-anahtar-gercekte-kullanmayin" metninin özeti. Kendi özetiniz: citadel-gateway hash-key
 sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
 
 [[routes]]

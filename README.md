@@ -1,4 +1,4 @@
-# api-gateway
+# citadel-gateway
 
 HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API anahtarını kontrol eder, anahtar başına hız sınırı uygular ve isteği yoluna göre doğru servise iletir. İstek ve yanıt gövdeleri belleğe toplanmadan akar.
 
@@ -15,7 +15,7 @@ Yeni bir anahtar üretip özetini şöyle alabilirsiniz. Anahtar standart girdid
 ```sh
 umask 077
 openssl rand -hex 32 > anahtar.txt
-./target/release/api-gateway hash-key < anahtar.txt
+./target/release/citadel-gateway hash-key < anahtar.txt
 ```
 
 Çıkan özeti yapılandırma dosyasındaki `sha256` alanına yazabilirsiniz. Bütün ayarlar [gateway.example.toml](gateway.example.toml) dosyasında açıklamalarıyla bulunur. En kısa hali:
@@ -42,7 +42,7 @@ strip_prefix = true
 ```sh
 echo merhaba > a.txt
 python3 -m http.server 9002 --bind 127.0.0.1 &
-./target/release/api-gateway gateway.example.toml &
+./target/release/citadel-gateway gateway.example.toml &
 curl -i -H 'X-API-Key: ornek-anahtar-gercekte-kullanmayin' http://127.0.0.1:8080/api/files/a.txt
 ```
 
