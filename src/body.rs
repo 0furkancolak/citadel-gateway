@@ -104,26 +104,28 @@ impl Body for UploadBody {
 pub struct DownloadBody {
     inner: Incoming,
     idle_timeout: Duration,
+    /// Names the route in the log.
+    route: String,
     /// Runs only while waiting for the upstream, so a slow client is not blamed on it.
     silence: Option<Pin<Box<Sleep>>>,
 }
 
 impl DownloadBody {
-    pub fn new(inner: Incoming, idle_timeout: Duration) -> Self {
-        Self { inner, idle_timeout, silence: None }
+    pub fn new(inner: Incoming, idle_timeout: Duration, route: String) -> Self {
+        Self { inner, idle_timeout, route, silence: None }
+    }
+
+    fn cut(&self, reason: BoxError) -> BoxError {
+        log::problem(&format!("response cut short on route {}: {reason}", self.route));
+        reason
     }
 
     fn poll_silence(&mut self, context: &mut Context) -> PolledFrame {
         let idle_timeout = self.idle_timeout;
         let silence = self.silence.get_or_insert_with(|| Box::pin(sleep(idle_timeout)));
         ready!(silence.as_mut().poll(context));
-        Poll::Ready(Some(Err(cut("upstream went silent".into()))))
+        Poll::Ready(Some(Err(self.cut("upstream went silent".into()))))
     }
-}
-
-fn cut(reason: BoxError) -> BoxError {
-    log::problem(&format!("response cut short: {reason}"));
-    reason
 }
 
 impl Body for DownloadBody {
@@ -135,7 +137,7 @@ impl Body for DownloadBody {
             Poll::Pending => self.poll_silence(context),
             Poll::Ready(frame) => {
                 self.silence = None;
-                Poll::Ready(frame.map(|result| result.map_err(|error| cut(error.into()))))
+                Poll::Ready(frame.map(|result| result.map_err(|error| self.cut(error.into()))))
             }
         }
     }

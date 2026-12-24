@@ -85,3 +85,36 @@ fn deeply_nested_escapes_are_decoded_in_linear_time() {
     let nested = format!("/%{}2e%2e", "25".repeat(100_000));
     assert!(has_dot_segment(&nested));
 }
+
+#[test]
+fn differently_encoded_spellings_of_a_prefix_match() {
+    let routes = [
+        route("/ürün", "raw:80", Prefix::Keep),
+        route("/%C5%9Fube", "encoded:80", Prefix::Keep),
+        route("/users", "plain:80", Prefix::Keep),
+    ];
+    for (path, upstream) in [
+        ("/%C3%BCr%C3%BCn/1", "raw:80"),
+        ("/%c3%bcr%c3%bcn", "raw:80"),
+        ("/%c5%9fube/1", "encoded:80"),
+        ("/%C5%9Fub%65", "encoded:80"),
+        ("/%75sers/1", "plain:80"),
+    ] {
+        assert_eq!(upstream_for(&routes, path).as_deref(), Some(upstream), "{path}");
+    }
+}
+
+#[test]
+fn normalized_matching_keeps_the_segment_boundary() {
+    let routes = [route("/users", "users:80", Prefix::Keep)];
+    for path in ["/users%2F1", "/users%2f..", "%2Fusers", "/users%00", "/%2575sers", "/users%", "/USERS"] {
+        assert_eq!(upstream_for(&routes, path), None, "{path}");
+    }
+}
+
+#[test]
+fn stripping_a_differently_encoded_prefix_leaves_the_rest_untouched() {
+    let stripped = route("/ürün", "up:81", Prefix::Strip);
+    let uri = stripped.upstream_uri(&"/%c3%bcr%c3%bcn/%c5%9f%2Fx/?q=%c3".parse().unwrap()).unwrap();
+    assert_eq!(uri, "http://up:81/%c5%9f%2Fx/?q=%c3");
+}

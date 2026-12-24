@@ -42,5 +42,5 @@ fn main() -> ExitCode {
 
 fn serve(config_path: &Path) -> Result<(), String> {
     let config = config::load(config_path)?;
-    server::run(config).map_err(|error| format!("gateway failed: {error}"))
+    server::run(config)
 }

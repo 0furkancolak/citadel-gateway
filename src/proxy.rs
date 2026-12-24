@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
+use hyper::header::LOCATION;
 use hyper::{Request, Response, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::{Client as HttpClient, Error as ForwardError};
@@ -101,22 +102,27 @@ impl Gateway {
         match timeout(self.upstream_timeout, self.http.request(forwarded)).await {
             Ok(Ok(response)) => match blame_client(upload.status()) {
                 Some(rejection) => Err(rejection),
-                None => self.relay(response),
+                None => self.relay(response, route),
             },
-            Ok(Err(error)) => Err(blame_failure(upload.status(), &error)),
+            Ok(Err(error)) => Err(blame_failure(upload.status(), route, &error)),
             Err(_) => Err(blame_timeout(upload.status())),
         }
     }
 
-    fn relay(&self, response: Response<Incoming>) -> Result<Response<ReplyBody>, Rejection> {
+    fn relay(&self, response: Response<Incoming>, route: &Route) -> Result<Response<ReplyBody>, Rejection> {
         // `Upgrade` is never forwarded, so a protocol switch was not asked for.
         if response.status() == StatusCode::SWITCHING_PROTOCOLS {
             return Err(Rejection::UpstreamFailed);
         }
         let idle_timeout = self.stream_idle_timeout;
-        let mut response = response.map(|body| DownloadBody::new(body, idle_timeout).boxed_unsync());
+        let mut response = response
+            .map(|body| DownloadBody::new(body, idle_timeout, route.prefix.to_string()).boxed_unsync());
         *response.version_mut() = Version::HTTP_11;
         headers::remove_hop_by_hop(response.headers_mut());
+        let location = response.headers().get(LOCATION);
+        if let Some(location) = location.and_then(|location| route.client_location(location)) {
+            response.headers_mut().insert(LOCATION, location);
+        }
         Ok(response)
     }
 }
@@ -134,9 +140,9 @@ fn blame_client(upload: UploadStatus) -> Option<Rejection> {
     }
 }
 
-fn blame_failure(upload: UploadStatus, error: &ForwardError) -> Rejection {
+fn blame_failure(upload: UploadStatus, route: &Route, error: &ForwardError) -> Rejection {
     blame_client(upload).unwrap_or_else(|| {
-        log::problem(&format!("upstream failed: {}", describe(error)));
+        log::problem(&format!("upstream failed on route {}: {}", route.prefix, describe(error)));
         Rejection::UpstreamFailed
     })
 }

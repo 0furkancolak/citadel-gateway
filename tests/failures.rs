@@ -34,7 +34,7 @@ fn an_unreachable_upstream_gets_502() {
     let reply = gateway.get("/up", KEY);
     assert_eq!(reply.status, 502);
     assert_eq!(reply.header("content-type"), Some("application/json"));
-    gateway.wait_for_output("upstream failed:");
+    gateway.wait_for_output("upstream failed on route /up:");
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn a_response_that_goes_silent_is_cut() {
     // No terminating chunk, so the client can tell that the response is incomplete.
     assert_eq!(reply.body, "5\r\nfirst\r\n");
     assert!(closed.recv_timeout(PATIENCE).unwrap());
-    gateway.wait_for_output("response cut short: upstream went silent");
+    gateway.wait_for_output("response cut short on route /up: upstream went silent");
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn a_truncated_upstream_response_is_not_presented_as_complete() {
     let reply = gateway.get("/up", KEY);
     assert_eq!(reply.header("content-length"), Some("100"));
     assert_eq!(reply.body, "partial");
-    gateway.wait_for_output("response cut short:");
+    gateway.wait_for_output("response cut short on route /up:");
 }
 
 #[test]
@@ -237,4 +237,43 @@ fn a_client_that_stops_reading_is_dropped() {
     let gateway = Gateway::start(settings, upstream);
     let _idle_reader = start_request(&gateway, &get_request("/up", KEY));
     upstream_cut.recv_timeout(PATIENCE).unwrap();
+}
+
+#[test]
+fn a_head_just_above_the_limit_gets_431_even_if_the_client_stops_sending() {
+    let gateway = Gateway::start(Settings::default(), echo_upstream());
+    for _ in 0..5 {
+        let padding = format!("Connection: close\r\nX-Big: {}\r\n\r\n", "x".repeat(100 * 1024));
+        let request = get_request("/up", KEY).replace("Connection: close\r\n\r\n", &padding);
+        let stream = start_request(&gateway, &request);
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(Reply::read_from(stream).status, 431);
+    }
+}
+
+#[test]
+fn a_second_signal_skips_the_wait_for_running_requests() {
+    for second in ["-INT", "-TERM"] {
+        let (upstream, _closed) = stalling_upstream("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n");
+        let mut gateway = Gateway::start(Settings::default(), upstream);
+        let _client = start_request(&gateway, &get_request("/up", KEY));
+        gateway.wait_for_output("200 GET /up");
+        gateway.signal("-INT");
+        gateway.wait_for_output("shutting down");
+        gateway.signal(second);
+        assert!(gateway.wait_for_exit().success());
+        gateway.wait_for_output("second signal");
+    }
+}
+
+#[test]
+fn a_taken_address_is_named_in_the_error() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
+    let example = include_str!("../gateway.example.toml").replace("127.0.0.1:8080", &address);
+    let config = TempFile::new(&example);
+    let output = gateway_command().arg(&config.0).output().unwrap();
+    assert!(!output.status.success());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains(&format!("cannot listen on {address}")), "{message}");
 }

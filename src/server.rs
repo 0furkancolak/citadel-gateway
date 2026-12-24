@@ -14,7 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
 use crate::client_stream::ClientStream;
 use crate::config::Config;
@@ -27,18 +27,20 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 /// Running out of file descriptors fails every accept; retrying at once would spin.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
-pub fn run(config: Config) -> io::Result<()> {
-    let runtime = Runtime::new()?;
+pub fn run(config: Config) -> Result<(), String> {
+    let runtime = Runtime::new().map_err(|error| format!("cannot start: {error}"))?;
     let outcome = runtime.block_on(serve(config));
     // A DNS lookup that hangs on a blocking thread must not keep the process alive.
     runtime.shutdown_background();
     outcome
 }
 
-async fn serve(config: Config) -> io::Result<()> {
-    let mut shutdown = ShutdownSignals::register()?;
-    let listener = TcpListener::bind(config.listen).await?;
-    announce(listener.local_addr()?);
+async fn serve(config: Config) -> Result<(), String> {
+    let mut shutdown =
+        ShutdownSignals::register().map_err(|error| format!("cannot handle signals: {error}"))?;
+    let listener = listen(config.listen)
+        .await
+        .map_err(|error| format!("cannot listen on {}: {error}", config.listen))?;
 
     let slots = Arc::new(Semaphore::new(config.max_connections() as usize));
     let stall_limit = config.client_stall_limit();
@@ -55,8 +57,14 @@ async fn serve(config: Config) -> io::Result<()> {
         }
     }
     drop(listener);
-    drain(connections, shutdown_timeout).await;
+    drain(connections, shutdown_timeout, shutdown).await;
     Ok(())
+}
+
+async fn listen(address: SocketAddr) -> io::Result<TcpListener> {
+    let listener = TcpListener::bind(address).await?;
+    announce(listener.local_addr()?);
+    Ok(listener)
 }
 
 fn announce(address: SocketAddr) {
@@ -99,6 +107,8 @@ fn spawn_connection(
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT)
+        // The buffer limit alone lets a larger head through when it arrives in few pieces.
+        .max_header_size(MAX_HEADER_BYTES)
         .max_buf_size(MAX_HEADER_BYTES)
         .serve_connection(TokioIo::new(stream), service);
     let connection = connections.watch(connection);
@@ -110,10 +120,12 @@ fn spawn_connection(
     });
 }
 
-async fn drain(connections: GracefulShutdown, limit: Duration) {
+async fn drain(connections: GracefulShutdown, limit: Duration, mut shutdown: ShutdownSignals) {
     log::info("shutting down");
-    if timeout(limit, connections.shutdown()).await.is_err() {
-        log::problem("some requests did not finish in time and were cut");
+    tokio::select! {
+        () = connections.shutdown() => {}
+        () = sleep(limit) => log::problem("some requests did not finish in time and were cut"),
+        () = shutdown.received() => log::problem("second signal: running requests were cut"),
     }
 }
 

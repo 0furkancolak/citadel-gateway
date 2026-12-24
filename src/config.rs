@@ -8,7 +8,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::de::{Deserialize, Deserializer, Error};
 
 use crate::keys::{HASH_RULE, KeyHash};
 use crate::rate_limit::{RATE_RULE, RateLimit};
@@ -17,8 +17,13 @@ use crate::routes::{PREFIX_RULE, Route, UPSTREAM_RULE};
 #[cfg(test)]
 mod tests;
 
+const LISTEN_RULE: &str = "listen must be an IP address and port, such as 127.0.0.1:8080";
+
+/// Top-level sections without a default. A missing one has no line to point at.
+const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
+
 /// Our own explanations, which never quote the file.
-const RULES: [&str; 4] = [HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE];
+const RULES: [&str; 5] = [LISTEN_RULE, HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE];
 
 const FIELDS: [&str; 16] = [
     "listen",
@@ -39,10 +44,10 @@ const FIELDS: [&str; 16] = [
     "strip_prefix",
 ];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    #[serde(default = "default_listen")]
+    #[serde(default = "default_listen", deserialize_with = "listen_address")]
     pub listen: SocketAddr,
     #[serde(default = "default_max_connections")]
     max_connections: NonZeroU32,
@@ -59,7 +64,7 @@ pub struct Config {
     pub routes: Vec<Route>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyConfig {
     pub name: String,
@@ -122,6 +127,9 @@ fn parse(text: &str) -> Result<Config, String> {
 /// Only the line number, known field names and our own rules are safe to show.
 fn describe(error: &toml::de::Error, text: &str) -> String {
     let problem = safe_problem(error.message());
+    if is_missing_section(error.message()) {
+        return problem;
+    }
     let Some(start) = error.span().map(|span| span.start) else {
         return problem;
     };
@@ -130,6 +138,10 @@ fn describe(error: &toml::de::Error, text: &str) -> String {
         Some(field) => format!("line {line_number}, `{field}`: {problem}"),
         None => format!("line {line_number}: {problem}"),
     }
+}
+
+fn is_missing_section(message: &str) -> bool {
+    REQUIRED_SECTIONS.iter().any(|section| message == format!("missing field `{section}`"))
 }
 
 fn known_field_on(line: &str) -> Option<&'static str> {
@@ -172,6 +184,11 @@ fn require_unique<T: Hash + Eq>(what: &str, values: impl Iterator<Item = T>) -> 
         }
     }
     Ok(())
+}
+
+fn listen_address<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SocketAddr, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    text.parse().map_err(|_| D::Error::custom(LISTEN_RULE))
 }
 
 fn default_listen() -> SocketAddr {

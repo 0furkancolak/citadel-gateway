@@ -64,7 +64,9 @@ listening on http://127.0.0.1:8080
 429 GET /api/files/a.txt client=ornek 0ms
 ```
 
-Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır.
+Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır. İkinci bir sinyal bu süreyi beklemeden kapatır.
+
+Günlükteki süre, isteğin alınmasından yanıt başlıklarının hazır olmasına kadar geçer. Gövdenin aktarımı bu süreye dahil değildir.
 
 ## Nasıl çalışır
 
@@ -72,8 +74,8 @@ Her istek sırayla şu adımlardan geçer:
 
 1. **Anahtar:** `X-API-Key` değerinin SHA-256 özeti, kayıtlı bütün özetlerle sabit zamanda karşılaştırılır. Yapılandırmada yalnızca özet durur.
 2. **Hız sınırı:** Her anahtarın kendi jeton kovası vardır. `burst` kadar istek bir anda geçebilir, kova saniyede `requests_per_second` hızıyla dolar.
-3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e`, `%252e%252e` ve `..;` gibi biçimleri dahil) reddedilir.
-4. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir.
+3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e`, `%252e%252e` ve `..;` gibi biçimleri dahil) reddedilir. Eşleştirmede yüzde kodlamasının farklı yazılışları eşit sayılır: `/ürün` ön eki `/%C3%BCr%C3%BCn` ve `/%c3%bcr%c3%bcn` yollarını da kapsar. Servise istemcinin yazdığı hali gider.
+4. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir. `strip_prefix` açıksa servisin `Location: /dizin/` gibi yönlendirmelerine ön ek geri eklenir.
 
 HTTP ayrıştırmasını `hyper` yapar.
 
@@ -87,6 +89,7 @@ Ağ geçidinin kendi yanıtları `{"error":"..."}` biçimindedir:
 | 408 | İstemci gövdeyi zamanında göndermedi |
 | 413 | Gövde `max_body_bytes` sınırını aşıyor |
 | 429 | Hız sınırı doldu; `Retry-After` kaç saniye bekleneceğini söyler |
+| 431 | İstek satırı ve başlıklar 64 KB'ı veya 100 başlığı aşıyor (gövdesiz yanıt) |
 | 502 | Servise ulaşılamadı veya yanıtı bozuk |
 | 504 | Servis `upstream_timeout_ms` içinde yanıta başlamadı |
 
@@ -116,6 +119,11 @@ Testleri `cargo test` ile çalıştırabilirsiniz. Uçtan uca testler derlenen p
 - Her anahtar bütün yollara erişebilir, anahtara göre yol izni yoktur.
 - Hız sınırı bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz. Yanlış anahtarla yapılan denemeler sınırlanmaz.
 - Yapılandırma yalnızca başlangıçta okunur. Değişiklik için programı yeniden başlatmanız gerekir.
+- `strip_prefix` açıkken yalnızca `/` ile başlayan `Location` değerleri çevrilir. Tam adresler (`http://...`), çerez yolları ve sayfaların içindeki bağlantılar değişmez.
+- Tarayıcıların CORS ön istekleri (`OPTIONS`) anahtar taşımadığı için 401 alır. Başka kaynaktaki bir web sayfasından doğrudan kullanılamaz.
+- Boşta kalan keep-alive bağlantıları 15 saniye sonra kapatılır.
+- İsteği gönderip yazma yönünü kapatan istemciler (bazı `nc` sürümleri gibi) ayrılmış sayılır ve yanıt alamayabilir.
+- Anahtarın `name` alanı günlükte görünür, oraya gizli bir değer yazılmamalıdır.
 - Bir yolun tek hedefi vardır. Yük dağıtma, sağlık kontrolü ve yeniden deneme ayarı yoktur.
 - `upstream_timeout_ms` istek gövdesinin gönderilmesini de kapsar. Yavaş ve büyük yüklemeler için artırılması gerekir.
 - Servis gövdeyi okumadan yanıt verip bağlantıyı kapatırsa istemci servisin yanıtı yerine 502 görebilir.

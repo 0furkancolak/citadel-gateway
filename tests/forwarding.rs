@@ -173,3 +173,23 @@ fn several_requests_share_one_client_connection() {
         stream.read_exact(&mut vec![0; length]).unwrap();
     }
 }
+
+#[test]
+fn redirects_get_the_stripped_prefix_back() {
+    for (location, stripped, kept) in [
+        ("/dir/?a=/b", "/strip/dir/?a=/b", "/dir/?a=/b"),
+        ("/", "/strip/", "/"),
+        ("//other.example/x", "//other.example/x", "//other.example/x"),
+        ("https://other.example/x", "https://other.example/x", "https://other.example/x"),
+        ("dir/", "dir/", "dir/"),
+    ] {
+        let upstream = upstream(move |mut stream| {
+            read_request(&mut stream);
+            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\n");
+            respond(&mut stream, &(head + "Connection: close\r\nContent-Length: 0\r\n\r\n"));
+        });
+        let gateway = Gateway::start(Settings::default(), upstream);
+        assert_eq!(gateway.get("/strip/dir", KEY).header("location"), Some(stripped));
+        assert_eq!(gateway.get("/up/dir", KEY).header("location"), Some(kept));
+    }
+}

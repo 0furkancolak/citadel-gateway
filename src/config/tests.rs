@@ -142,3 +142,38 @@ fn errors_name_the_known_field_and_what_it_expects() {
     let message = parse("keys = \"oops\"").unwrap_err();
     assert_eq!(message, "line 1, `keys`: invalid type, expected a sequence");
 }
+
+#[test]
+fn upstream_ports_that_cannot_be_used_are_rejected() {
+    for host in ["127.0.0.1:90001", "127.0.0.1:0", "127.0.0.1:", "[::1]:90001", ":80", "[::1]:"] {
+        let message = error_after_replacing("127.0.0.1:9001", host);
+        assert!(message.contains("`upstream`"), "{host}: {message}");
+    }
+    for host in ["example.internal", "[::1]", "[::1]:9001", "127.0.0.1:65535"] {
+        parse(&valid().replace("127.0.0.1:9001", host)).unwrap();
+    }
+}
+
+#[test]
+fn a_missing_section_does_not_blame_another_field() {
+    let message = parse("listen = \"127.0.0.1:1\"").unwrap_err();
+    assert_eq!(message, "missing field `rate_limit`");
+    let message = parse("# note\n\nlisten = \"127.0.0.1:1\"").unwrap_err();
+    assert_eq!(message, "missing field `rate_limit`");
+}
+
+#[test]
+fn a_field_missing_inside_a_section_points_at_that_section() {
+    let message = parse("listen = \"127.0.0.1:1\"\nrate_limit = { burst = 1 }").unwrap_err();
+    assert_eq!(message, "line 2, `rate_limit`: missing field `requests_per_second`");
+    let message = error_after_replacing("name = \"mobile\"\n", "");
+    assert_eq!(message, "line 6: missing field `name`");
+}
+
+#[test]
+fn a_host_name_in_listen_is_explained() {
+    let message = parse("listen = \"localhost:8080\"").unwrap_err();
+    assert!(message.starts_with("line 1, `listen`: "), "{message}");
+    assert!(message.contains("IP address and port"), "{message}");
+    assert!(!message.contains("localhost"), "{message}");
+}
