@@ -16,6 +16,8 @@ mod tests;
 
 pub const API_KEY_HEADER: HeaderName = HeaderName::from_static("x-api-key");
 
+pub const HASH_RULE: &str = "sha256 must be the 64 hex digits of a SHA-256 digest, not the key itself";
+
 const HASH_BYTES: usize = 32;
 /// An unsalted digest protects only keys that cannot be guessed.
 const MIN_KEY_CHARS: usize = 24;
@@ -35,9 +37,7 @@ impl TryFrom<String> for KeyHash {
     type Error = &'static str;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        decode_hash(&text)
-            .map(Self)
-            .ok_or("sha256 must be the 64 hex digits of a SHA-256 digest, not the key itself")
+        decode_hash(&text).map(Self).ok_or(HASH_RULE)
     }
 }
 

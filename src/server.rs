@@ -16,8 +16,8 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, timeout};
 
+use crate::client_stream::ClientStream;
 use crate::config::Config;
-use crate::lingering::LingeringStream;
 use crate::log;
 use crate::proxy::Gateway;
 
@@ -41,12 +41,14 @@ async fn serve(config: Config) -> io::Result<()> {
     announce(listener.local_addr()?);
 
     let slots = Arc::new(Semaphore::new(config.max_connections() as usize));
+    let stall_limit = config.client_stall_limit();
     let shutdown_timeout = config.shutdown_timeout();
     let gateway = Arc::new(Gateway::new(config));
     let connections = GracefulShutdown::new();
     loop {
         tokio::select! {
             (stream, peer, slot) = accept(&listener, &slots) => {
+                let stream = ClientStream::new(stream, stall_limit);
                 spawn_connection(stream, peer, slot, &gateway, &connections);
             }
             () = shutdown.received() => break,
@@ -83,7 +85,7 @@ async fn accept(
 }
 
 fn spawn_connection(
-    stream: TcpStream,
+    stream: ClientStream,
     peer: SocketAddr,
     slot: Option<OwnedSemaphorePermit>,
     gateway: &Arc<Gateway>,
@@ -98,7 +100,7 @@ fn spawn_connection(
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT)
         .max_buf_size(MAX_HEADER_BYTES)
-        .serve_connection(TokioIo::new(LingeringStream::new(stream)), service);
+        .serve_connection(TokioIo::new(stream), service);
     let connection = connections.watch(connection);
     tokio::spawn(async move {
         // Errors here are clients that left or broke the protocol; upstream errors are

@@ -56,11 +56,32 @@ fn stripping_cannot_change_the_upstream_host() {
 
 #[test]
 fn dot_segments_are_found_in_every_encoding() {
-    for path in ["/a/../b", "/a/..", "/./a", "/a/%2e%2E/b", "/a/.%2e/b", "/a%2f..%2Fb", "/a/..\\b", "/a%5c.."]
-    {
+    for path in [
+        "/a/../b",
+        "/a/..",
+        "/./a",
+        "/a/%2e%2E/b",
+        "/a/.%2e/b",
+        "/a%2f..%2Fb",
+        "/a/..\\b",
+        "/a%5c..",
+        "/a/..;/b",
+        "/a/..;x=1",
+        "/a/..%3bx/b",
+        "/a/%252e%252e/b",
+        "/a/%25252E./b",
+        "/a/%%32%65./b",
+        "/a%252f..",
+    ] {
         assert!(has_dot_segment(path), "{path}");
     }
-    for path in ["/", "/a/..b", "/a.b/...", "/.well-known/x"] {
+    for path in ["/", "/a/..b", "/a.b/...", "/.well-known/x", "/a;..", "/100%25", "/%zz", "/a%"] {
         assert!(!has_dot_segment(path), "{path}");
     }
+}
+
+#[test]
+fn deeply_nested_escapes_are_decoded_in_linear_time() {
+    let nested = format!("/%{}2e%2e", "25".repeat(100_000));
+    assert!(has_dot_segment(&nested));
 }

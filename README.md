@@ -72,7 +72,7 @@ Her istek sırayla şu adımlardan geçer:
 
 1. **Anahtar:** `X-API-Key` değerinin SHA-256 özeti, kayıtlı bütün özetlerle sabit zamanda karşılaştırılır. Yapılandırmada yalnızca özet durur.
 2. **Hız sınırı:** Her anahtarın kendi jeton kovası vardır. `burst` kadar istek bir anda geçebilir, kova saniyede `requests_per_second` hızıyla dolar.
-3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e` gibi kodlanmış halleri dahil) reddedilir.
+3. **Yönlendirme:** Eşleşen en uzun ön ek kazanır. `/users`, `/users/1` yolunu kapsar ama `/users-old` yolunu kapsamaz. İçinde `..` bulunan yollar (`%2e%2e`, `%252e%252e` ve `..;` gibi biçimleri dahil) reddedilir.
 4. **İletme:** Yalnızca tek bağlantıyı ilgilendiren başlıklar (`Connection`, `Transfer-Encoding`, `Upgrade` ve benzerleri) iki yönde de ayıklanır. `X-API-Key` silinir, `Host` hedef servise göre yazılır, istemcinin adresi `X-Forwarded-For` başlığına eklenir.
 
 HTTP ayrıştırmasını `hyper` yapar.
@@ -92,11 +92,15 @@ Ağ geçidinin kendi yanıtları `{"error":"..."}` biçimindedir:
 
 Yanıt akmaya başladıktan sonra servis `stream_idle_timeout_ms` boyunca susarsa bağlantı kesilir. Durum kodu gönderilmiş olduğu için istemci bunu yarım kalmış yanıt olarak görür.
 
+İstemci bağlantısında `upstream_timeout_ms` ile `stream_idle_timeout_ms` toplamı kadar süre tek bayt bile ilerlemezse bağlantı kapatılır. Böylece yüklemeyi yarıda bırakan veya yanıtı okumayan bir istemci bağlantı yerini süresiz tutamaz.
+
+Yapılandırma hataları satır numarasını ve bilinen alan adını söyler. Yanlış yere yazılmış bir anahtar ekrana düşmesin diye dosyadaki değerler ve tanınmayan adlar yazılmaz.
+
 Kodun düzeni:
 
 | Dosya | Görevi |
 | --- | --- |
-| `server.rs`, `lingering.rs` | Bağlantıları kabul etme ve düzgün kapatma |
+| `server.rs`, `client_stream.rs` | Bağlantıları kabul etme ve düzgün kapatma |
 | `proxy.rs` | Bir isteğin izlediği yol |
 | `keys.rs`, `rate_limit.rs`, `routes.rs`, `headers.rs` | Yukarıdaki dört adım |
 | `body.rs` | Akan gövdelerde boyut ve sessizlik sınırı |
@@ -115,6 +119,6 @@ Testleri `cargo test` ile çalıştırabilirsiniz. Uçtan uca testler derlenen p
 - Bir yolun tek hedefi vardır. Yük dağıtma, sağlık kontrolü ve yeniden deneme ayarı yoktur.
 - `upstream_timeout_ms` istek gövdesinin gönderilmesini de kapsar. Yavaş ve büyük yüklemeler için artırılması gerekir.
 - Servis gövdeyi okumadan yanıt verip bağlantıyı kapatırsa istemci servisin yanıtı yerine 502 görebilir.
-- Yanıtı çok yavaş okuyan istemciler için süre sınırı yoktur, yalnızca `max_connections` ile sınırlanırlar.
+- Tamamen durmayıp çok yavaş ilerleyen istemciler için toplam süre sınırı yoktur, yalnızca `max_connections` ile sınırlanırlar.
 - Gelen `X-Forwarded-For` değerine güvenilip güvenilmeyeceğini servis kendisi belirlemelidir. Ağ geçidinin eklediği adres her zaman sondakidir.
 - Özetler tuzsuz SHA-256'dır. Rastgele üretilmiş uzun anahtarlar için uygundur, tahmin edilebilir parolalar için uygun değildir.

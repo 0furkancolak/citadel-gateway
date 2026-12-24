@@ -45,14 +45,14 @@ fn example_config_is_valid() {
 fn a_plain_key_in_the_hash_field_is_rejected_without_echoing_it() {
     let message = error_after_replacing(HASH, "my-secret-key");
     assert!(message.contains("SHA-256"), "{message}");
-    assert!(message.starts_with("line 8:"), "{message}");
+    assert!(message.starts_with("line 8, `sha256`:"), "{message}");
     assert!(!message.contains("my-secret-key"), "{message}");
 }
 
 #[test]
 fn unknown_fields_are_rejected() {
     let message = error_after_replacing("burst = 10", "burst = 10\nburts = 1");
-    assert!(message.contains("burts"), "{message}");
+    assert!(message.starts_with("line 5: unknown field, expected"), "{message}");
 }
 
 #[test]
@@ -105,4 +105,40 @@ fn empty_key_list_is_rejected() {
 #[test]
 fn zero_timeout_is_rejected() {
     parse(&format!("upstream_timeout_ms = 0\n{}", valid())).unwrap_err();
+}
+
+#[test]
+fn a_key_in_the_wrong_place_is_never_echoed() {
+    const SECRET: &str = "pasted-secret";
+    let misplaced = [
+        format!("keys = [\"{SECRET}\"]"),
+        format!("keys = \"{SECRET}\""),
+        format!("keys = \"{SECRET}, expected {SECRET}\""),
+        format!("{SECRET} = 1"),
+        format!("\"{SECRET}, expected {SECRET}\" = 1"),
+        format!("{SECRET} = 1\n{SECRET} = 2"),
+        format!("[{SECRET}]\n[{SECRET}]"),
+        format!("keys = {SECRET}"),
+        format!("keys = \"{SECRET}"),
+        SECRET.to_owned(),
+        format!("listen = \"{SECRET}\""),
+        format!("max_body_bytes = \"{SECRET}\""),
+        format!("rate_limit = {{ {SECRET} = 1 }}"),
+        format!("rate_limit = {{ burst = \"{SECRET}\" }}"),
+        format!("[[keys]]\nname = [\"{SECRET}\"]"),
+        format!("[[keys]]\nname = \"x\"\nkey = \"{SECRET}\""),
+        format!("[[routes]]\nprefix = \"{SECRET}\""),
+        format!("[[routes]]\nprefix = \"/\"\nupstream = \"{SECRET}\""),
+    ];
+    for text in misplaced {
+        let message = parse(&text).unwrap_err();
+        assert!(!message.contains(SECRET), "{text}\n{message}");
+        assert!(message.starts_with("line "), "{text}\n{message}");
+    }
+}
+
+#[test]
+fn errors_name_the_known_field_and_what_it_expects() {
+    let message = parse("keys = \"oops\"").unwrap_err();
+    assert_eq!(message, "line 1, `keys`: invalid type, expected a sequence");
 }

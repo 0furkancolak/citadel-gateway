@@ -11,6 +11,7 @@ mod tests;
 
 /// Slower rates would make the wait time meaningless and overflow `Duration`.
 const MIN_REQUESTS_PER_SECOND: f64 = 0.001;
+pub const RATE_RULE: &str = "requests_per_second must be at least 0.001";
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,14 +25,10 @@ pub struct RateLimit {
 struct RequestsPerSecond(f64);
 
 impl TryFrom<f64> for RequestsPerSecond {
-    type Error = String;
+    type Error = &'static str;
 
     fn try_from(rate: f64) -> Result<Self, Self::Error> {
-        if rate.is_finite() && rate >= MIN_REQUESTS_PER_SECOND {
-            Ok(Self(rate))
-        } else {
-            Err(format!("requests_per_second must be at least {MIN_REQUESTS_PER_SECOND}"))
-        }
+        if rate.is_finite() && rate >= MIN_REQUESTS_PER_SECOND { Ok(Self(rate)) } else { Err(RATE_RULE) }
     }
 }
 

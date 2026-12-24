@@ -1,10 +1,10 @@
 //! A small HTTP gateway: routes by path prefix, checks API keys and limits request rates.
 
 mod body;
+mod client_stream;
 mod config;
 mod headers;
 mod keys;
-mod lingering;
 mod log;
 mod proxy;
 mod rate_limit;

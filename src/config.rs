@@ -10,12 +10,34 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::keys::KeyHash;
-use crate::rate_limit::RateLimit;
-use crate::routes::Route;
+use crate::keys::{HASH_RULE, KeyHash};
+use crate::rate_limit::{RATE_RULE, RateLimit};
+use crate::routes::{PREFIX_RULE, Route, UPSTREAM_RULE};
 
 #[cfg(test)]
 mod tests;
+
+/// Our own explanations, which never quote the file.
+const RULES: [&str; 4] = [HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE];
+
+const FIELDS: [&str; 16] = [
+    "listen",
+    "max_connections",
+    "max_body_bytes",
+    "upstream_timeout_ms",
+    "stream_idle_timeout_ms",
+    "shutdown_timeout_ms",
+    "rate_limit",
+    "requests_per_second",
+    "burst",
+    "keys",
+    "name",
+    "sha256",
+    "routes",
+    "prefix",
+    "upstream",
+    "strip_prefix",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +83,12 @@ impl Config {
         Duration::from_millis(self.stream_idle_timeout_ms.get())
     }
 
+    /// Longest time a client connection may move no byte. Every legitimate silence ends sooner:
+    /// the upstream timeout bounds the wait for a response, the idle timeout each gap in it.
+    pub fn client_stall_limit(&self) -> Duration {
+        self.upstream_timeout().saturating_add(self.stream_idle_timeout())
+    }
+
     /// Longest wait for running requests after a termination signal.
     pub fn shutdown_timeout(&self) -> Duration {
         Duration::from_millis(self.shutdown_timeout_ms.get())
@@ -90,13 +118,38 @@ fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
-/// The default TOML error quotes the offending line, which may hold a key pasted by mistake.
+/// TOML errors quote values and unknown names, and either may be a key pasted by mistake.
+/// Only the line number, known field names and our own rules are safe to show.
 fn describe(error: &toml::de::Error, text: &str) -> String {
-    let message = error.message();
-    let preceding = error.span().and_then(|span| text.get(..span.start));
-    match preceding {
-        Some(preceding) => format!("line {}: {message}", preceding.matches('\n').count() + 1),
-        None => message.to_owned(),
+    let problem = safe_problem(error.message());
+    let Some(start) = error.span().map(|span| span.start) else {
+        return problem;
+    };
+    let line_number = text.bytes().take(start).filter(|byte| *byte == b'\n').count() + 1;
+    match known_field_on(text.lines().nth(line_number - 1).unwrap_or_default()) {
+        Some(field) => format!("line {line_number}, `{field}`: {problem}"),
+        None => format!("line {line_number}: {problem}"),
+    }
+}
+
+fn known_field_on(line: &str) -> Option<&'static str> {
+    let (name, _) = line.split_once('=')?;
+    FIELDS.into_iter().find(|field| *field == name.trim())
+}
+
+fn safe_problem(message: &str) -> String {
+    let names_a_known_field = message.starts_with("missing field `");
+    if names_a_known_field || RULES.contains(&message) {
+        return message.to_owned();
+    }
+    let kind = ["unknown field", "invalid type", "invalid value", "invalid length"]
+        .into_iter()
+        .find(|kind| message.starts_with(kind));
+    // The expectation comes last and from our own types; everything before it may be quoted.
+    match (kind, message.rsplit_once(", expected ")) {
+        (Some(kind), Some((_, expected))) => format!("{kind}, expected {expected}"),
+        (Some(kind), None) => kind.to_owned(),
+        (None, _) => "invalid syntax or value".to_owned(),
     }
 }
 

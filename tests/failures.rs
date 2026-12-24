@@ -198,3 +198,42 @@ fn hash_key_prints_the_digest_but_never_the_key() {
     assert_eq!(digest.trim().len(), 64);
     assert!(!digest.contains(KEY));
 }
+
+#[test]
+fn an_upload_that_stalls_after_an_early_response_frees_its_slot() {
+    let chunked = "Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n";
+    let sized = "Content-Length: 100\r\n\r\nhello";
+    for framing in [chunked, sized] {
+        // Answers from the head alone and keeps its side open.
+        let upstream = upstream(|mut stream| {
+            respond(&mut stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            wait_for_close(&mut stream);
+        });
+        let settings = Settings {
+            max_connections: 1,
+            upstream_timeout_ms: 300,
+            stream_idle_timeout_ms: 300,
+            ..Settings::default()
+        };
+        let gateway = Gateway::start(settings, upstream);
+        let request = get_request("/up", KEY).replace("Connection: close\r\n\r\n", framing);
+        let _stalled = start_request(&gateway, &request);
+        gateway.wait_for_output("200 GET /up client=first");
+        assert_eq!(gateway.get("/up", OTHER_KEY).status, 200, "{framing}");
+    }
+}
+
+#[test]
+fn a_client_that_stops_reading_is_dropped() {
+    let (cut, upstream_cut) = mpsc::channel();
+    let upstream = upstream(move |mut stream| {
+        read_request(&mut stream);
+        respond(&mut stream, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+        while stream.write_all(&[b'x'; 64 * 1024]).is_ok() {}
+        cut.send(()).unwrap();
+    });
+    let settings = Settings { upstream_timeout_ms: 300, stream_idle_timeout_ms: 300, ..Settings::default() };
+    let gateway = Gateway::start(settings, upstream);
+    let _idle_reader = start_request(&gateway, &get_request("/up", KEY));
+    upstream_cut.recv_timeout(PATIENCE).unwrap();
+}

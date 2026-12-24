@@ -7,6 +7,9 @@ use serde::Deserialize;
 #[cfg(test)]
 mod tests;
 
+pub const PREFIX_RULE: &str = "prefix must be a plain path that starts with `/`";
+pub const UPSTREAM_RULE: &str = "upstream must look like `http://host:port`, without a path or credentials";
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
@@ -35,7 +38,7 @@ impl TryFrom<String> for PathPrefix {
     fn try_from(text: String) -> Result<Self, Self::Error> {
         let is_plain_path = text.parse::<PathAndQuery>().is_ok_and(|parsed| parsed.path() == text);
         if !text.starts_with('/') || !is_plain_path || has_dot_segment(&text) {
-            return Err("prefix must be a plain path that starts with `/`");
+            return Err(PREFIX_RULE);
         }
         Ok(Self(text.trim_end_matches('/').to_owned()))
     }
@@ -56,7 +59,7 @@ impl TryFrom<String> for Upstream {
             .and_then(|uri| uri.authority().cloned())
             .filter(|authority| !authority.as_str().contains('@'))
             .map(Self)
-            .ok_or("upstream must look like `http://host:port`, without a path or credentials")
+            .ok_or(UPSTREAM_RULE)
     }
 }
 
@@ -97,14 +100,37 @@ pub fn find<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
         .max_by_key(|route| route.prefix.0.len())
 }
 
-/// Detects `.` and `..` segments, also percent-encoded. An upstream that resolves them
-/// would serve a path outside the matched prefix.
+/// Detects `.` and `..` segments, however often they are percent-encoded and also with path
+/// parameters (`..;x`). An upstream that resolves them would leave the matched prefix.
 pub fn has_dot_segment(path: &str) -> bool {
-    path.to_ascii_lowercase()
-        .replace("%2e", ".")
-        .replace("%2f", "/")
-        .replace("%5c", "/")
-        .replace('\\', "/")
-        .split('/')
-        .any(|segment| segment == "." || segment == "..")
+    fully_decoded(path).split(|byte| matches!(byte, b'/' | b'\\')).any(|segment| {
+        let name = segment.split(|byte| *byte == b';').next();
+        matches!(name, Some(b"." | b".."))
+    })
+}
+
+/// Resolves nested escapes such as `%252e` in one pass, because each decoded byte may complete
+/// an earlier escape.
+fn fully_decoded(path: &str) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(path.len());
+    for byte in path.bytes() {
+        decoded.push(byte);
+        while let Some(unescaped) = trailing_escape(&decoded) {
+            decoded.truncate(decoded.len() - 3);
+            decoded.push(unescaped);
+        }
+    }
+    decoded
+}
+
+fn trailing_escape(bytes: &[u8]) -> Option<u8> {
+    let [.., b'%', high, low] = bytes else {
+        return None;
+    };
+    let value = hex_digit(*high)? * 16 + hex_digit(*low)?;
+    u8::try_from(value).ok()
+}
+
+fn hex_digit(byte: u8) -> Option<u32> {
+    char::from(byte).to_digit(16)
 }
