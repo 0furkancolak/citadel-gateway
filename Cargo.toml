@@ -1,0 +1,16 @@
+[package]
+name = "api-gateway"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Small HTTP gateway: routing, API keys and rate limits"
+
+[dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "server-graceful", "tokio"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "signal", "macros", "sync"] }
+toml = "1"

@@ -1,0 +1,66 @@
+use super::*;
+
+enum Prefix {
+    Keep,
+    Strip,
+}
+
+fn route(prefix: &str, upstream: &str, handling: Prefix) -> Route {
+    Route {
+        prefix: PathPrefix::try_from(prefix.to_owned()).unwrap(),
+        upstream: Upstream::try_from(format!("http://{upstream}")).unwrap(),
+        strip_prefix: matches!(handling, Prefix::Strip),
+    }
+}
+
+fn upstream_for(routes: &[Route], path: &str) -> Option<String> {
+    find(routes, path).map(|route| route.upstream().to_string())
+}
+
+#[test]
+fn longest_prefix_wins_on_segment_boundaries() {
+    let routes =
+        [route("/users", "users:80", Prefix::Keep), route("/users/admin/", "admin:80", Prefix::Keep)];
+    assert_eq!(upstream_for(&routes, "/users").as_deref(), Some("users:80"));
+    assert_eq!(upstream_for(&routes, "/users/7").as_deref(), Some("users:80"));
+    assert_eq!(upstream_for(&routes, "/users/admin/x").as_deref(), Some("admin:80"));
+    assert_eq!(upstream_for(&routes, "/users-old"), None);
+    assert_eq!(upstream_for(&routes, "/"), None);
+}
+
+#[test]
+fn root_prefix_catches_every_path_but_not_the_asterisk_form() {
+    let routes = [route("/", "all:80", Prefix::Keep)];
+    assert!(find(&routes, "/").is_some());
+    assert!(find(&routes, "/anything").is_some());
+    assert!(find(&routes, "*").is_none());
+}
+
+#[test]
+fn upstream_uri_keeps_or_strips_the_prefix() {
+    let requested: Uri = "/api/users?page=2".parse().unwrap();
+    let kept = route("/api", "up:81", Prefix::Keep);
+    let stripped = route("/api", "up:81", Prefix::Strip);
+    assert_eq!(kept.upstream_uri(&requested).unwrap(), "http://up:81/api/users?page=2");
+    assert_eq!(stripped.upstream_uri(&requested).unwrap(), "http://up:81/users?page=2");
+    assert_eq!(stripped.upstream_uri(&"/api".parse().unwrap()).unwrap(), "http://up:81/");
+}
+
+#[test]
+fn stripping_cannot_change_the_upstream_host() {
+    let stripped = route("/api", "up:81", Prefix::Strip);
+    let uri = stripped.upstream_uri(&"/api//evil.example/x".parse().unwrap()).unwrap();
+    assert_eq!(uri.authority().unwrap(), "up:81");
+    assert_eq!(uri.path(), "//evil.example/x");
+}
+
+#[test]
+fn dot_segments_are_found_in_every_encoding() {
+    for path in ["/a/../b", "/a/..", "/./a", "/a/%2e%2E/b", "/a/.%2e/b", "/a%2f..%2Fb", "/a/..\\b", "/a%5c.."]
+    {
+        assert!(has_dot_segment(path), "{path}");
+    }
+    for path in ["/", "/a/..b", "/a.b/...", "/.well-known/x"] {
+        assert!(!has_dot_segment(path), "{path}");
+    }
+}

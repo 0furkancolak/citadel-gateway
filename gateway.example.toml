@@ -1,0 +1,32 @@
+# Varsayılan: 127.0.0.1:8080
+listen = "127.0.0.1:8080"
+# Aynı anda açık bağlantı sayısı. Varsayılan: 1024
+max_connections = 1024
+# İstek gövdesi sınırı. Varsayılan: 1 MiB
+max_body_bytes = 1048576
+# İsteğin iletilmesinden yanıt başlıklarına kadar geçen süre. Varsayılan: 10 sn
+upstream_timeout_ms = 10000
+# Akan yanıtta izin verilen en uzun sessizlik. Varsayılan: 60 sn
+stream_idle_timeout_ms = 60000
+# Kapanırken süren isteklere tanınan süre. Varsayılan: 10 sn
+shutdown_timeout_ms = 10000
+
+# Her anahtar için ayrı ayrı uygulanır.
+[rate_limit]
+requests_per_second = 5
+burst = 10
+
+[[keys]]
+name = "ornek"
+# "ornek-anahtar-gercekte-kullanmayin" metninin özeti. Kendi özetiniz: api-gateway hash-key
+sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
+
+[[routes]]
+prefix = "/users"
+upstream = "http://127.0.0.1:9001"
+
+[[routes]]
+prefix = "/api/files"
+upstream = "http://127.0.0.1:9002"
+# /api/files/a.txt yukarı sunucuya /a.txt olarak gider.
+strip_prefix = true

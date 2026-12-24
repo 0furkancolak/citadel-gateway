@@ -1,0 +1,78 @@
+//! Answers produced by the gateway itself.
+
+use std::time::Duration;
+
+use http_body_util::combinators::UnsyncBoxBody;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use hyper::header::{CONTENT_TYPE, HeaderValue, RETRY_AFTER, WWW_AUTHENTICATE};
+use hyper::{Response, StatusCode};
+
+use crate::body::BoxError;
+
+pub type ReplyBody = UnsyncBoxBody<Bytes, BoxError>;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Rejection {
+    InvalidPath,
+    InvalidBody,
+    Unauthorized,
+    NoRoute,
+    ClientTooSlow,
+    BodyTooLarge,
+    RateLimited { retry_after: Duration },
+    UpstreamFailed,
+    UpstreamTimedOut,
+}
+
+impl Rejection {
+    fn status(self) -> StatusCode {
+        match self {
+            Self::InvalidPath | Self::InvalidBody => StatusCode::BAD_REQUEST,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::NoRoute => StatusCode::NOT_FOUND,
+            Self::ClientTooSlow => StatusCode::REQUEST_TIMEOUT,
+            Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::UpstreamFailed => StatusCode::BAD_GATEWAY,
+            Self::UpstreamTimedOut => StatusCode::GATEWAY_TIMEOUT,
+        }
+    }
+
+    fn json(self) -> &'static str {
+        match self {
+            Self::InvalidPath => r#"{"error":"path contains dot segments"}"#,
+            Self::InvalidBody => r#"{"error":"request body could not be read"}"#,
+            Self::Unauthorized => r#"{"error":"missing or invalid X-API-Key"}"#,
+            Self::NoRoute => r#"{"error":"no route for this path"}"#,
+            Self::ClientTooSlow => r#"{"error":"request body arrived too slowly"}"#,
+            Self::BodyTooLarge => r#"{"error":"request body is too large"}"#,
+            Self::RateLimited { .. } => r#"{"error":"rate limit exceeded"}"#,
+            Self::UpstreamFailed => r#"{"error":"upstream is unreachable or misbehaving"}"#,
+            Self::UpstreamTimedOut => r#"{"error":"upstream did not answer in time"}"#,
+        }
+    }
+
+    pub fn into_response(self) -> Response<ReplyBody> {
+        let body = Full::from(self.json()).map_err(|never| match never {});
+        let mut response = Response::new(body.boxed_unsync());
+        *response.status_mut() = self.status();
+        let headers = response.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        match self {
+            Self::Unauthorized => {
+                headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("ApiKey"));
+            }
+            Self::RateLimited { retry_after } => {
+                headers.insert(RETRY_AFTER, whole_seconds(retry_after).into());
+            }
+            _ => {}
+        }
+        response
+    }
+}
+
+/// `Retry-After` has no fractions; rounding down would invite a request that fails again.
+fn whole_seconds(wait: Duration) -> u64 {
+    wait.as_millis().div_ceil(1000).max(1) as u64
+}
