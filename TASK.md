@@ -1,4 +1,4 @@
-# api-gateway
+# citadel-gateway
 
 Hız sınırı, anahtar kontrolü ve yönlendirme yapar.
 
