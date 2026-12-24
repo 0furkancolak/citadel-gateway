@@ -12,7 +12,8 @@ use serde::de::{Deserialize, Deserializer, Error};
 
 use crate::keys::{HASH_RULE, KeyHash};
 use crate::rate_limit::{RATE_RULE, RateLimit};
-use crate::routes::{PREFIX_RULE, PathPrefix, Route, UPSTREAM_RULE};
+use crate::routes::{PREFIX_RULE, PathPrefix, Route, TARGET_RULE};
+use crate::targets::UPSTREAM_RULE;
 
 #[cfg(test)]
 mod tests;
@@ -23,9 +24,9 @@ const LISTEN_RULE: &str = "listen must be an IP address and port, such as 127.0.
 const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
 
 /// Our own explanations, which never quote the file.
-const RULES: [&str; 5] = [LISTEN_RULE, HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE];
+const RULES: [&str; 6] = [LISTEN_RULE, HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE, TARGET_RULE];
 
-const FIELDS: [&str; 19] = [
+const FIELDS: [&str; 20] = [
     "listen",
     "max_connections",
     "max_body_bytes",
@@ -41,6 +42,7 @@ const FIELDS: [&str; 19] = [
     "routes",
     "prefix",
     "upstream",
+    "upstreams",
     "strip_prefix",
     "allowed_prefixes",
     "failed_key_limit",

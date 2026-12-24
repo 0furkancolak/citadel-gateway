@@ -4,27 +4,54 @@ use std::fmt;
 
 use hyper::Uri;
 use hyper::header::HeaderValue;
-use hyper::http::uri::{Authority, PathAndQuery, Scheme};
+use hyper::http::uri::{PathAndQuery, Scheme};
 use serde::Deserialize;
+
+use crate::targets::{Target, Targets, Upstream};
 
 #[cfg(test)]
 mod tests;
 
 pub const PREFIX_RULE: &str = "prefix must be a plain path that starts with `/`";
-pub const UPSTREAM_RULE: &str =
-    "upstream must look like `http://host:port`, with a port from 1 to 65535 and no path or credentials";
+pub const TARGET_RULE: &str = "a route needs either `upstream` or a non-empty `upstreams` list";
 
 /// The length of an escape such as `%2F`.
 const ESCAPE_LENGTH: usize = 3;
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RouteConfig")]
 pub struct Route {
     pub prefix: PathPrefix,
-    upstream: Upstream,
+    pub targets: Targets,
     /// Removes the prefix from the path before forwarding.
+    strip_prefix: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteConfig {
+    prefix: PathPrefix,
+    upstream: Option<Upstream>,
+    upstreams: Option<Vec<Upstream>>,
     #[serde(default)]
     strip_prefix: bool,
+}
+
+impl TryFrom<RouteConfig> for Route {
+    type Error = &'static str;
+
+    fn try_from(config: RouteConfig) -> Result<Self, Self::Error> {
+        let upstreams = match (config.upstream, config.upstreams) {
+            (Some(upstream), None) => vec![upstream],
+            (None, Some(upstreams)) if !upstreams.is_empty() => upstreams,
+            _ => return Err(TARGET_RULE),
+        };
+        Ok(Self {
+            prefix: config.prefix,
+            targets: Targets::new(upstreams),
+            strip_prefix: config.strip_prefix,
+        })
+    }
 }
 
 /// Stored normalized and without a trailing slash, so the catch-all prefix `/` is the empty
@@ -94,46 +121,8 @@ impl TryFrom<String> for PathPrefix {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(try_from = "String")]
-struct Upstream(Authority);
-
-impl TryFrom<String> for Upstream {
-    type Error = &'static str;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse::<Uri>()
-            .ok()
-            .filter(|uri| uri.scheme() == Some(&Scheme::HTTP))
-            .filter(|uri| uri.path() == "/" && uri.query().is_none())
-            .and_then(|uri| uri.authority().cloned())
-            .filter(is_usable_authority)
-            .map(Self)
-            .ok_or(UPSTREAM_RULE)
-    }
-}
-
-/// `Authority` accepts ports that do not fit and then reports none, which would silently mean 80.
-fn is_usable_authority(authority: &Authority) -> bool {
-    let host = authority.host();
-    let port_is_usable = match authority.as_str().strip_prefix(host) {
-        Some("") => true,
-        Some(port) => is_usable_port(port.trim_start_matches(':')),
-        None => false,
-    };
-    !host.is_empty() && !authority.as_str().contains('@') && port_is_usable
-}
-
-fn is_usable_port(text: &str) -> bool {
-    text.bytes().all(|byte| byte.is_ascii_digit()) && text.parse::<u16>().is_ok_and(|port| port != 0)
-}
-
 impl Route {
-    pub fn upstream(&self) -> &Authority {
-        &self.upstream.0
-    }
-
-    pub fn upstream_uri(&self, requested: &Uri) -> Result<Uri, hyper::http::Error> {
+    pub fn upstream_uri(&self, requested: &Uri, target: &Target) -> Result<Uri, hyper::http::Error> {
         let path = self.upstream_path(requested.path());
         let path_and_query = match requested.query() {
             Some(query) => format!("{path}?{query}"),
@@ -141,7 +130,7 @@ impl Route {
         };
         Uri::builder()
             .scheme(Scheme::HTTP)
-            .authority(self.upstream.0.clone())
+            .authority(target.authority().clone())
             .path_and_query(path_and_query)
             .build()
     }

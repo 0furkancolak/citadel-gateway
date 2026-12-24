@@ -1,18 +1,21 @@
 //! The path of one request: identify, limit, route, forward.
 
+use std::error::Error;
+use std::io;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderMap, LOCATION};
+use hyper::http::request::Parts;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::{Client as HttpClient, Error as ForwardError};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
-use tokio::time::timeout;
+use tokio::time::timeout_at;
 
-use crate::body::{DownloadBody, UploadBody, UploadStatus};
+use crate::body::{DownloadBody, Upload, UploadBody, UploadStatus};
 use crate::config::Config;
 use crate::failed_keys::FailedKeys;
 use crate::headers;
@@ -20,8 +23,10 @@ use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::log;
 use crate::reply::{self, Rejection, ReplyBody};
 use crate::routes::{self, Route};
+use crate::targets::Target;
 
 const HEALTH_PATH: &str = "/healthz";
+const MAX_CONNECT_TIME: Duration = Duration::from_secs(3);
 
 pub struct Gateway {
     keys: KeyRing,
@@ -34,9 +39,17 @@ pub struct Gateway {
     http: HttpClient<HttpConnector, UploadBody>,
 }
 
+fn http_client(upstream_timeout: Duration) -> HttpClient<HttpConnector, UploadBody> {
+    let mut connector = HttpConnector::new();
+    // Leaves time for another target when one does not even refuse the connection.
+    connector.set_connect_timeout(Some(MAX_CONNECT_TIME.min(upstream_timeout / 2)));
+    HttpClient::builder(TokioExecutor::new()).pool_timer(TokioTimer::new()).build(connector)
+}
+
 impl Gateway {
     pub fn new(config: Config) -> Self {
         Self {
+            http: http_client(config.upstream_timeout()),
             max_body_bytes: config.max_body_bytes,
             upstream_timeout: config.upstream_timeout(),
             stream_idle_timeout: config.stream_idle_timeout(),
@@ -44,7 +57,6 @@ impl Gateway {
             failed_keys: config.failed_key_limit.map(FailedKeys::new),
             health_check: config.health_check,
             routes: config.routes,
-            http: HttpClient::builder(TokioExecutor::new()).pool_timer(TokioTimer::new()).build_http(),
         }
     }
 
@@ -126,25 +138,31 @@ impl Gateway {
         peer: IpAddr,
     ) -> Result<Response<ReplyBody>, Rejection> {
         let (head, body) = request.into_parts();
-        let (body, upload) = UploadBody::new(body, self.max_body_bytes);
-        let mut forwarded = Request::new(body);
-        *forwarded.method_mut() = head.method;
-        *forwarded.uri_mut() = route.upstream_uri(&head.uri).map_err(|_| Rejection::InvalidPath)?;
-        *forwarded.headers_mut() = head.headers;
-        headers::prepare_for_upstream(forwarded.headers_mut(), route.upstream(), peer)
-            .map_err(|_| Rejection::UpstreamFailed)?;
-        if has_unknown_length(forwarded.body()) {
-            headers::mark_as_chunked(forwarded.headers_mut());
+        let upload = Upload::new(body, self.max_body_bytes);
+        let deadline = tokio::time::Instant::now() + self.upstream_timeout;
+        let mut failure = Rejection::UpstreamFailed;
+        for target in route.targets.in_order_of_preference(Instant::now()) {
+            let Some(body) = upload.take_unread() else {
+                break;
+            };
+            let request = upstream_request(&head, body, route, target, peer)?;
+            match timeout_at(deadline, self.http.request(request)).await {
+                Ok(Ok(response)) => {
+                    return match blame_client(upload.status()) {
+                        Some(rejection) => Err(rejection),
+                        None => self.relay(response, route),
+                    };
+                }
+                // Without a connection nothing was sent, so another target may get the request.
+                Ok(Err(error)) if error.is_connect() => {
+                    target.exclude(Instant::now());
+                    failure = report_unreachable(route, target, &error);
+                }
+                Ok(Err(error)) => return Err(blame_failure(upload.status(), route, &error)),
+                Err(_) => return Err(blame_timeout(upload.status())),
+            }
         }
-
-        match timeout(self.upstream_timeout, self.http.request(forwarded)).await {
-            Ok(Ok(response)) => match blame_client(upload.status()) {
-                Some(rejection) => Err(rejection),
-                None => self.relay(response, route),
-            },
-            Ok(Err(error)) => Err(blame_failure(upload.status(), route, &error)),
-            Err(_) => Err(blame_timeout(upload.status())),
-        }
+        Err(failure)
     }
 
     fn relay(&self, response: Response<Incoming>, route: &Route) -> Result<Response<ReplyBody>, Rejection> {
@@ -163,6 +181,25 @@ impl Gateway {
         }
         Ok(response)
     }
+}
+
+fn upstream_request(
+    head: &Parts,
+    body: UploadBody,
+    route: &Route,
+    target: &Target,
+    peer: IpAddr,
+) -> Result<Request<UploadBody>, Rejection> {
+    let mut request = Request::new(body);
+    *request.method_mut() = head.method.clone();
+    *request.uri_mut() = route.upstream_uri(&head.uri, target).map_err(|_| Rejection::InvalidPath)?;
+    *request.headers_mut() = head.headers.clone();
+    headers::prepare_for_upstream(request.headers_mut(), target.authority(), peer)
+        .map_err(|_| Rejection::UpstreamFailed)?;
+    if has_unknown_length(request.body()) {
+        headers::mark_as_chunked(request.headers_mut());
+    }
+    Ok(request)
 }
 
 fn has_unknown_length(body: &impl Body) -> bool {
@@ -185,6 +222,21 @@ fn blame_failure(upload: UploadStatus, route: &Route, error: &ForwardError) -> R
     })
 }
 
+fn report_unreachable(route: &Route, target: &Target, error: &ForwardError) -> Rejection {
+    let (address, prefix) = (target.authority(), &route.prefix);
+    log::problem(&format!(
+        "upstream failed on route {prefix}: target {address} is unreachable: {}",
+        describe(error)
+    ));
+    if is_timeout(error) { Rejection::UpstreamTimedOut } else { Rejection::UpstreamFailed }
+}
+
+fn is_timeout(error: &(dyn Error + 'static)) -> bool {
+    causes(error)
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|cause| cause.kind() == io::ErrorKind::TimedOut)
+}
+
 fn blame_timeout(upload: UploadStatus) -> Rejection {
     match upload {
         UploadStatus::WaitingForClient => Rejection::ClientTooSlow,
@@ -193,8 +245,11 @@ fn blame_timeout(upload: UploadStatus) -> Rejection {
 }
 
 /// The outer error only says "client error"; the cause is in its sources.
-fn describe(error: &dyn std::error::Error) -> String {
-    let causes = std::iter::successors(Some(error), |error| error.source());
-    let messages: Vec<String> = causes.map(ToString::to_string).collect();
+fn describe(error: &(dyn Error + 'static)) -> String {
+    let messages: Vec<String> = causes(error).map(ToString::to_string).collect();
     messages.join(": ")
+}
+
+fn causes<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn Error + 'static)> {
+    std::iter::successors(Some(error), |error| (**error).source())
 }

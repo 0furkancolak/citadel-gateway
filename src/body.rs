@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -25,32 +25,66 @@ pub enum UploadStatus {
     ClientFailed,
 }
 
-#[derive(Clone)]
-pub struct UploadMonitor(Arc<Mutex<UploadStatus>>);
+/// One client upload. It outlives the attempts to forward it, because a request that never left
+/// the gateway may be offered to another target.
+pub struct Upload {
+    max_bytes: u64,
+    state: SharedUploadState,
+}
 
-impl UploadMonitor {
-    pub fn status(&self) -> UploadStatus {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+type SharedUploadState = Arc<Mutex<UploadState>>;
+
+struct UploadState {
+    status: UploadStatus,
+    /// The body, unless a forwarding attempt holds it or has started to read it.
+    unread: Option<Incoming>,
+}
+
+fn lock(state: &SharedUploadState) -> MutexGuard<'_, UploadState> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Upload {
+    pub fn new(body: Incoming, max_bytes: u64) -> Self {
+        let state = UploadState { status: UploadStatus::WaitingForUpstream, unread: Some(body) };
+        Self { max_bytes, state: Arc::new(Mutex::new(state)) }
     }
 
-    fn set(&self, status: UploadStatus) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = status;
+    pub fn status(&self) -> UploadStatus {
+        lock(&self.state).status
+    }
+
+    /// The whole body, or nothing once any of it may have been sent.
+    pub fn take_unread(&self) -> Option<UploadBody> {
+        let inner = lock(&self.state).unread.take()?;
+        Some(UploadBody {
+            inner: Some(inner),
+            progress: Progress::Untouched,
+            remaining_bytes: self.max_bytes,
+            state: self.state.clone(),
+        })
     }
 }
 
-/// Request body that fails as soon as it grows beyond the limit.
+#[derive(PartialEq, Eq)]
+enum Progress {
+    Untouched,
+    Started,
+}
+
+/// Request body that fails as soon as it grows beyond the limit. Returns itself to the `Upload`
+/// when it is dropped untouched.
 pub struct UploadBody {
-    inner: Incoming,
+    /// Empty only while being dropped.
+    inner: Option<Incoming>,
+    progress: Progress,
     remaining_bytes: u64,
-    monitor: UploadMonitor,
+    state: SharedUploadState,
 }
 
 impl UploadBody {
-    pub fn new(inner: Incoming, max_bytes: u64) -> (Self, UploadMonitor) {
-        let status = Arc::new(Mutex::new(UploadStatus::WaitingForUpstream));
-        let monitor = UploadMonitor(status);
-        let body = Self { inner, remaining_bytes: max_bytes, monitor: monitor.clone() };
-        (body, monitor)
+    fn set_status(&self, status: UploadStatus) {
+        lock(&self.state).status = status;
     }
 
     fn accept(&mut self, frame: Frame<Bytes>) -> Result<Frame<Bytes>, BoxError> {
@@ -58,13 +92,21 @@ impl UploadBody {
         match self.remaining_bytes.checked_sub(bytes) {
             Some(remaining) => {
                 self.remaining_bytes = remaining;
-                self.monitor.set(UploadStatus::WaitingForUpstream);
+                self.set_status(UploadStatus::WaitingForUpstream);
                 Ok(frame)
             }
             None => {
-                self.monitor.set(UploadStatus::TooLarge);
+                self.set_status(UploadStatus::TooLarge);
                 Err("request body exceeds the limit".into())
             }
+        }
+    }
+}
+
+impl Drop for UploadBody {
+    fn drop(&mut self) {
+        if self.progress == Progress::Untouched {
+            lock(&self.state).unread = self.inner.take();
         }
     }
 }
@@ -74,27 +116,31 @@ impl Body for UploadBody {
     type Error = BoxError;
 
     fn poll_frame(mut self: Pin<&mut Self>, context: &mut Context) -> PolledFrame {
-        self.monitor.set(UploadStatus::WaitingForClient);
-        let frame = ready!(Pin::new(&mut self.inner).poll_frame(context));
+        self.progress = Progress::Started;
+        self.set_status(UploadStatus::WaitingForClient);
+        let Some(inner) = self.inner.as_mut() else {
+            return Poll::Ready(None);
+        };
+        let frame = ready!(Pin::new(inner).poll_frame(context));
         Poll::Ready(match frame {
             Some(Ok(frame)) => Some(self.accept(frame)),
             Some(Err(error)) => {
-                self.monitor.set(UploadStatus::ClientFailed);
+                self.set_status(UploadStatus::ClientFailed);
                 Some(Err(error.into()))
             }
             None => {
-                self.monitor.set(UploadStatus::WaitingForUpstream);
+                self.set_status(UploadStatus::WaitingForUpstream);
                 None
             }
         })
     }
 
     fn is_end_stream(&self) -> bool {
-        self.inner.is_end_stream()
+        self.inner.as_ref().is_none_or(Body::is_end_stream)
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.inner.size_hint()
+        self.inner.as_ref().map_or_else(|| SizeHint::with_exact(0), Body::size_hint)
     }
 }
 

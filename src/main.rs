@@ -12,6 +12,7 @@ mod rate_limit;
 mod reply;
 mod routes;
 mod server;
+mod targets;
 
 use std::path::Path;
 use std::process::ExitCode;

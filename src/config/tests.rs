@@ -213,3 +213,16 @@ fn guards_have_backward_compatible_defaults() {
     assert!(config.failed_key_limit.is_none());
     assert!(config.keys[0].allowed_prefixes.is_none());
 }
+
+#[test]
+fn a_route_needs_exactly_one_kind_of_upstream_setting() {
+    let single = "upstream = \"http://127.0.0.1:9001\"";
+    let list = "upstreams = [\"http://127.0.0.1:9001\", \"http://127.0.0.1:9002\"]";
+    parse(&valid().replace(single, list)).unwrap();
+    for broken in [String::new(), "upstreams = []".to_owned(), format!("{single}\n{list}")] {
+        let message = error_after_replacing(single, &broken);
+        assert!(message.contains(TARGET_RULE), "{message}");
+    }
+    let message = error_after_replacing(single, "upstreams = [\"http://127.0.0.1:0\"]");
+    assert!(message.contains(UPSTREAM_RULE), "{message}");
+}

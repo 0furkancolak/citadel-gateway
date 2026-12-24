@@ -8,13 +8,17 @@ enum Prefix {
 fn route(prefix: &str, upstream: &str, handling: Prefix) -> Route {
     Route {
         prefix: PathPrefix::try_from(prefix.to_owned()).unwrap(),
-        upstream: Upstream::try_from(format!("http://{upstream}")).unwrap(),
+        targets: Targets::new(vec![Upstream::try_from(format!("http://{upstream}")).unwrap()]),
         strip_prefix: matches!(handling, Prefix::Strip),
     }
 }
 
+fn only_target(route: &Route) -> &Target {
+    route.targets.in_order_of_preference(std::time::Instant::now())[0]
+}
+
 fn upstream_for(routes: &[Route], path: &str) -> Option<String> {
-    find(routes, path).map(|route| route.upstream().to_string())
+    find(routes, path).map(|route| only_target(route).authority().to_string())
 }
 
 #[test]
@@ -41,15 +45,22 @@ fn upstream_uri_keeps_or_strips_the_prefix() {
     let requested: Uri = "/api/users?page=2".parse().unwrap();
     let kept = route("/api", "up:81", Prefix::Keep);
     let stripped = route("/api", "up:81", Prefix::Strip);
-    assert_eq!(kept.upstream_uri(&requested).unwrap(), "http://up:81/api/users?page=2");
-    assert_eq!(stripped.upstream_uri(&requested).unwrap(), "http://up:81/users?page=2");
-    assert_eq!(stripped.upstream_uri(&"/api".parse().unwrap()).unwrap(), "http://up:81/");
+    assert_eq!(kept.upstream_uri(&requested, only_target(&kept)).unwrap(), "http://up:81/api/users?page=2");
+    assert_eq!(
+        stripped.upstream_uri(&requested, only_target(&stripped)).unwrap(),
+        "http://up:81/users?page=2"
+    );
+    assert_eq!(
+        stripped.upstream_uri(&"/api".parse().unwrap(), only_target(&stripped)).unwrap(),
+        "http://up:81/"
+    );
 }
 
 #[test]
 fn stripping_cannot_change_the_upstream_host() {
     let stripped = route("/api", "up:81", Prefix::Strip);
-    let uri = stripped.upstream_uri(&"/api//evil.example/x".parse().unwrap()).unwrap();
+    let uri =
+        stripped.upstream_uri(&"/api//evil.example/x".parse().unwrap(), only_target(&stripped)).unwrap();
     assert_eq!(uri.authority().unwrap(), "up:81");
     assert_eq!(uri.path(), "//evil.example/x");
 }
@@ -115,6 +126,8 @@ fn normalized_matching_keeps_the_segment_boundary() {
 #[test]
 fn stripping_a_differently_encoded_prefix_leaves_the_rest_untouched() {
     let stripped = route("/ürün", "up:81", Prefix::Strip);
-    let uri = stripped.upstream_uri(&"/%c3%bcr%c3%bcn/%c5%9f%2Fx/?q=%c3".parse().unwrap()).unwrap();
+    let uri = stripped
+        .upstream_uri(&"/%c3%bcr%c3%bcn/%c5%9f%2Fx/?q=%c3".parse().unwrap(), only_target(&stripped))
+        .unwrap();
     assert_eq!(uri, "http://up:81/%c5%9f%2Fx/?q=%c3");
 }
