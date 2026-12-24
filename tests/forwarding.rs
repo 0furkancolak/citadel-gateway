@@ -21,17 +21,6 @@ fn read_exactly(stream: &mut TcpStream, expected: &str) {
     assert_eq!(String::from_utf8(buffer).unwrap(), expected);
 }
 
-/// Skips the response head, one byte at a time so that no body byte is consumed.
-fn read_head(stream: &mut TcpStream) -> String {
-    let mut head = Vec::new();
-    while !head.ends_with(b"\r\n\r\n") {
-        let mut byte = [0];
-        stream.read_exact(&mut byte).unwrap();
-        head.push(byte[0]);
-    }
-    String::from_utf8(head).unwrap()
-}
-
 #[test]
 fn hop_by_hop_headers_and_the_key_stop_at_the_gateway() {
     let gateway = Gateway::start(Settings::default(), echo_upstream());

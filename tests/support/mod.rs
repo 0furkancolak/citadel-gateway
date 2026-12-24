@@ -309,3 +309,14 @@ pub fn wait_for_close(stream: &mut TcpStream) -> bool {
         }
     }
 }
+
+/// Reads a request or response head, one byte at a time so that no body byte is consumed.
+pub fn read_head(stream: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
+}

@@ -206,6 +206,7 @@ fn an_upload_that_stalls_after_an_early_response_frees_its_slot() {
     for framing in [chunked, sized] {
         // Answers from the head alone and keeps its side open.
         let upstream = upstream(|mut stream| {
+            read_head(&mut stream);
             respond(&mut stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
             wait_for_close(&mut stream);
         });
