@@ -199,3 +199,17 @@ fn expectations_are_written_for_people_not_as_rust_types() {
         assert!(message.ends_with(&format!(", expected {expected}")), "{text}\n{message}");
     }
 }
+
+#[test]
+fn an_empty_permission_list_is_refused_instead_of_guessed() {
+    let message = error_after_replacing("name = \"mobile\"", "name = \"mobile\"\nallowed_prefixes = []");
+    assert!(message.contains("`allowed_prefixes`"), "{message}");
+}
+
+#[test]
+fn guards_have_backward_compatible_defaults() {
+    let config = parse(&valid()).unwrap();
+    assert!(config.health_check);
+    assert!(config.failed_key_limit.is_none());
+    assert!(config.keys[0].allowed_prefixes.is_none());
+}

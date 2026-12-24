@@ -41,7 +41,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn to_toml(&self, upstream: SocketAddr) -> String {
+    pub fn to_toml(&self, upstream: SocketAddr) -> String {
         format!(
             r#"
 listen = "127.0.0.1:0"
@@ -114,7 +114,11 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn start(settings: Settings, upstream: SocketAddr) -> Self {
-        let config = TempFile::new(&settings.to_toml(upstream));
+        Self::start_with(&settings.to_toml(upstream))
+    }
+
+    pub fn start_with(toml: &str) -> Self {
+        let config = TempFile::new(toml);
         let mut process =
             gateway_command().arg(&config.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let output = Arc::new(Mutex::new(String::new()));

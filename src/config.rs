@@ -12,7 +12,7 @@ use serde::de::{Deserialize, Deserializer, Error};
 
 use crate::keys::{HASH_RULE, KeyHash};
 use crate::rate_limit::{RATE_RULE, RateLimit};
-use crate::routes::{PREFIX_RULE, Route, UPSTREAM_RULE};
+use crate::routes::{PREFIX_RULE, PathPrefix, Route, UPSTREAM_RULE};
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +25,7 @@ const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
 /// Our own explanations, which never quote the file.
 const RULES: [&str; 5] = [LISTEN_RULE, HASH_RULE, RATE_RULE, PREFIX_RULE, UPSTREAM_RULE];
 
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 19] = [
     "listen",
     "max_connections",
     "max_body_bytes",
@@ -42,6 +42,9 @@ const FIELDS: [&str; 16] = [
     "prefix",
     "upstream",
     "strip_prefix",
+    "allowed_prefixes",
+    "failed_key_limit",
+    "health_check",
 ];
 
 #[derive(Debug, serde::Deserialize)]
@@ -60,6 +63,12 @@ pub struct Config {
     #[serde(default = "default_shutdown_timeout_ms")]
     shutdown_timeout_ms: NonZeroU64,
     pub rate_limit: RateLimit,
+    /// Limits wrong keys per client address. Off unless configured, because behind another
+    /// proxy all clients share one address.
+    pub failed_key_limit: Option<RateLimit>,
+    /// Answers `/healthz` without a key.
+    #[serde(default = "enabled")]
+    pub health_check: bool,
     pub keys: Vec<KeyConfig>,
     pub routes: Vec<Route>,
 }
@@ -71,6 +80,8 @@ pub struct KeyConfig {
     pub sha256: KeyHash,
     /// Replaces the global limit for this key.
     pub rate_limit: Option<RateLimit>,
+    /// Without this list the key may use every route.
+    pub allowed_prefixes: Option<Vec<PathPrefix>>,
 }
 
 impl Config {
@@ -105,6 +116,13 @@ impl Config {
         if self.keys.iter().any(|key| !is_printable_name(&key.name)) {
             return Err("key names must be non-empty printable text".to_owned());
         }
+        for key in &self.keys {
+            if key.allowed_prefixes.as_ref().is_some_and(Vec::is_empty) {
+                return Err(
+                    "`allowed_prefixes` must not be empty: leave it out to allow every path".to_owned()
+                );
+            }
+        }
         require_unique("key name", self.keys.iter().map(|key| &key.name))?;
         require_unique("key sha256", self.keys.iter().map(|key| &key.sha256))?;
         require_unique("route prefix", self.routes.iter().map(|route| &route.prefix))
@@ -135,6 +153,9 @@ fn describe(error: &toml::de::Error, text: &str) -> String {
     };
     let line_number = text.bytes().take(start).filter(|byte| *byte == b'\n').count() + 1;
     match known_field_on(text.lines().nth(line_number - 1).unwrap_or_default()) {
+        Some(field @ ("keys" | "routes")) if problem.ends_with(" a list") => {
+            format!("line {line_number}, `{field}`: {problem} of `[[...]]` sections")
+        }
         Some(field) => format!("line {line_number}, `{field}`: {problem}"),
         None => format!("line {line_number}: {problem}"),
     }
@@ -170,7 +191,7 @@ fn in_plain_words(expected: &str) -> &str {
     match expected {
         "a string" => "text in quotes",
         "a boolean" => "true or false",
-        "a sequence" => "a list of `[[...]]` sections",
+        "a sequence" => "a list",
         "f64" => "a number",
         "u64" => "a whole number of at least 0",
         "a nonzero u64" => "a whole number of at least 1",
@@ -204,6 +225,10 @@ fn require_unique<T: Hash + Eq>(what: &str, values: impl Iterator<Item = T>) -> 
 fn listen_address<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SocketAddr, D::Error> {
     let text = String::deserialize(deserializer)?;
     text.parse().map_err(|_| D::Error::custom(LISTEN_RULE))
+}
+
+const fn enabled() -> bool {
+    true
 }
 
 fn default_listen() -> SocketAddr {

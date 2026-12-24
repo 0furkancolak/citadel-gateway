@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
-use hyper::header::LOCATION;
-use hyper::{Request, Response, StatusCode, Version};
+use hyper::header::{HeaderMap, LOCATION};
+use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::{Client as HttpClient, Error as ForwardError};
 use hyper_util::rt::{TokioExecutor, TokioTimer};
@@ -14,14 +14,19 @@ use tokio::time::timeout;
 
 use crate::body::{DownloadBody, UploadBody, UploadStatus};
 use crate::config::Config;
+use crate::failed_keys::FailedKeys;
 use crate::headers;
-use crate::keys::{Client, KeyRing};
+use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::log;
-use crate::reply::{Rejection, ReplyBody};
+use crate::reply::{self, Rejection, ReplyBody};
 use crate::routes::{self, Route};
+
+const HEALTH_PATH: &str = "/healthz";
 
 pub struct Gateway {
     keys: KeyRing,
+    failed_keys: Option<FailedKeys>,
+    health_check: bool,
     routes: Vec<Route>,
     max_body_bytes: u64,
     upstream_timeout: Duration,
@@ -36,6 +41,8 @@ impl Gateway {
             upstream_timeout: config.upstream_timeout(),
             stream_idle_timeout: config.stream_idle_timeout(),
             keys: KeyRing::new(config.keys, config.rate_limit),
+            failed_keys: config.failed_key_limit.map(FailedKeys::new),
+            health_check: config.health_check,
             routes: config.routes,
             http: HttpClient::builder(TokioExecutor::new()).pool_timer(TokioTimer::new()).build_http(),
         }
@@ -45,12 +52,13 @@ impl Gateway {
         let started = Instant::now();
         let method = request.method().clone();
         let uri = request.uri().clone();
-        let client = self.keys.identify(request.headers());
+        let caller = self.identify(request.headers(), peer);
+        let client_name = caller.as_ref().ok().map(|client| client.name.as_str());
 
-        let response = self.answer(request, client, peer).await.unwrap_or_else(Rejection::into_response);
+        let response = self.answer(request, caller, peer).await.unwrap_or_else(Rejection::into_response);
 
         log::access(&log::Access {
-            client: client.map(|client| client.name.as_str()),
+            client: client_name,
             method: &method,
             path: uri.path(),
             status: response.status(),
@@ -59,14 +67,44 @@ impl Gateway {
         response
     }
 
+    fn identify(&self, headers: &HeaderMap, peer: IpAddr) -> Result<&Client, Rejection> {
+        if !headers.contains_key(API_KEY_HEADER) {
+            return Err(Rejection::Unauthorized);
+        }
+        let now = Instant::now();
+        if let Some(failed_keys) = &self.failed_keys {
+            failed_keys.check(peer, now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
+        }
+        self.keys.identify(headers).ok_or_else(|| {
+            if let Some(failed_keys) = &self.failed_keys {
+                failed_keys.record(peer, now);
+            }
+            Rejection::Unauthorized
+        })
+    }
+
+    /// Requests with a key are left alone, because a route may cover the same path.
+    fn is_health_check(&self, request: &Request<Incoming>) -> bool {
+        self.health_check
+            && request.uri().path() == HEALTH_PATH
+            && matches!(*request.method(), Method::GET | Method::HEAD)
+            && !request.headers().contains_key(API_KEY_HEADER)
+    }
+
     async fn answer(
         &self,
         request: Request<Incoming>,
-        client: Option<&Client>,
+        caller: Result<&Client, Rejection>,
         peer: IpAddr,
     ) -> Result<Response<ReplyBody>, Rejection> {
-        let client = client.ok_or(Rejection::Unauthorized)?;
+        if self.is_health_check(&request) {
+            return Ok(reply::healthy());
+        }
+        let client = caller?;
         client.bucket.take(Instant::now()).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
+        if !client.may_access(request.uri().path()) {
+            return Err(Rejection::Forbidden);
+        }
         let route = self.route_for(request.uri().path())?;
         if request.body().size_hint().lower() > self.max_body_bytes {
             return Err(Rejection::BodyTooLarge);

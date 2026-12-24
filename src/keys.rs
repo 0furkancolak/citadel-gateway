@@ -10,6 +10,7 @@ use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 use crate::config::KeyConfig;
 use crate::rate_limit::{RateLimit, TokenBucket};
+use crate::routes::{PathPrefix, has_dot_segment};
 
 #[cfg(test)]
 mod tests;
@@ -71,6 +72,17 @@ pub struct Client {
     pub name: String,
     pub bucket: TokenBucket,
     hash: KeyHash,
+    allowed_prefixes: Option<Vec<PathPrefix>>,
+}
+
+impl Client {
+    /// Dot segments are refused here too: an upstream may resolve them to another path.
+    pub fn may_access(&self, path: &str) -> bool {
+        match &self.allowed_prefixes {
+            None => true,
+            Some(prefixes) => !has_dot_segment(path) && prefixes.iter().any(|prefix| prefix.covers(path)),
+        }
+    }
 }
 
 pub struct KeyRing(Vec<Client>);
@@ -81,6 +93,7 @@ impl KeyRing {
             name: key.name,
             bucket: TokenBucket::new(key.rate_limit.unwrap_or(default_limit)),
             hash: key.sha256,
+            allowed_prefixes: key.allowed_prefixes,
         });
         Self(clients.collect())
     }

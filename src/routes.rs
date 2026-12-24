@@ -41,6 +41,10 @@ impl PathPrefix {
         (normalized(head) == self.0).then_some(rest)
     }
 
+    pub fn covers(&self, path: &str) -> bool {
+        self.remainder(path).is_some()
+    }
+
     fn segment_count(&self) -> usize {
         self.0.matches('/').count()
     }
@@ -165,10 +169,7 @@ impl Route {
 
 /// The longest matching prefix wins, whatever the order in the config.
 pub fn find<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
-    routes
-        .iter()
-        .filter(|route| route.prefix.remainder(path).is_some())
-        .max_by_key(|route| route.prefix.0.len())
+    routes.iter().filter(|route| route.prefix.covers(path)).max_by_key(|route| route.prefix.0.len())
 }
 
 /// Detects `.` and `..` segments, however often they are percent-encoded and also with path

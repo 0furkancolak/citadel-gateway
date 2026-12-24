@@ -1,7 +1,7 @@
 //! Token bucket: `burst` requests at once, refilled at a steady rate.
 
 use std::num::NonZeroU32;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -63,17 +63,39 @@ impl TokenBucket {
         }
     }
 
+    /// Like `take`, but leaves the token in place.
+    pub fn check(&self, now: Instant) -> Result<(), Duration> {
+        self.refilled(now).wait_for_token(self.tokens_per_second)
+    }
+
+    /// How much of the burst is available, from 0 to 1.
+    pub fn fill_ratio(&self, now: Instant) -> f64 {
+        self.refilled(now).tokens / self.capacity
+    }
+
     /// Takes one token, or returns how long the caller has to wait for the next one.
     pub fn take(&self, now: Instant) -> Result<(), Duration> {
+        let mut level = self.refilled(now);
+        level.wait_for_token(self.tokens_per_second)?;
+        level.tokens -= 1.0;
+        Ok(())
+    }
+
+    fn refilled(&self, now: Instant) -> MutexGuard<'_, Level> {
         let mut level = self.level.lock().unwrap_or_else(PoisonError::into_inner);
         let elapsed = now.saturating_duration_since(level.updated).as_secs_f64();
         level.tokens = (level.tokens + elapsed * self.tokens_per_second).min(self.capacity);
         level.updated = level.updated.max(now);
-        if level.tokens < 1.0 {
-            let missing = 1.0 - level.tokens;
-            return Err(Duration::from_secs_f64(missing / self.tokens_per_second));
+        level
+    }
+}
+
+impl Level {
+    fn wait_for_token(&self, tokens_per_second: f64) -> Result<(), Duration> {
+        if self.tokens < 1.0 {
+            let missing = 1.0 - self.tokens;
+            return Err(Duration::from_secs_f64(missing / tokens_per_second));
         }
-        level.tokens -= 1.0;
         Ok(())
     }
 }

@@ -17,6 +17,7 @@ pub enum Rejection {
     InvalidPath,
     InvalidBody,
     Unauthorized,
+    Forbidden,
     NoRoute,
     ClientTooSlow,
     BodyTooLarge,
@@ -30,6 +31,7 @@ impl Rejection {
         match self {
             Self::InvalidPath | Self::InvalidBody => StatusCode::BAD_REQUEST,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden => StatusCode::FORBIDDEN,
             Self::NoRoute => StatusCode::NOT_FOUND,
             Self::ClientTooSlow => StatusCode::REQUEST_TIMEOUT,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
@@ -44,6 +46,7 @@ impl Rejection {
             Self::InvalidPath => r#"{"error":"path contains dot segments"}"#,
             Self::InvalidBody => r#"{"error":"request body could not be read"}"#,
             Self::Unauthorized => r#"{"error":"missing or invalid X-API-Key"}"#,
+            Self::Forbidden => r#"{"error":"this key may not use this path"}"#,
             Self::NoRoute => r#"{"error":"no route for this path"}"#,
             Self::ClientTooSlow => r#"{"error":"request body arrived too slowly"}"#,
             Self::BodyTooLarge => r#"{"error":"request body is too large"}"#,
@@ -54,11 +57,9 @@ impl Rejection {
     }
 
     pub fn into_response(self) -> Response<ReplyBody> {
-        let body = Full::from(self.json()).map_err(|never| match never {});
-        let mut response = Response::new(body.boxed_unsync());
+        let mut response = json_response(self.json());
         *response.status_mut() = self.status();
         let headers = response.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         match self {
             Self::Unauthorized => {
                 headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("ApiKey"));
@@ -70,6 +71,17 @@ impl Rejection {
         }
         response
     }
+}
+
+pub fn healthy() -> Response<ReplyBody> {
+    json_response(r#"{"status":"ok"}"#)
+}
+
+fn json_response(json: &'static str) -> Response<ReplyBody> {
+    let body = Full::from(json).map_err(|never| match never {});
+    let mut response = Response::new(body.boxed_unsync());
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
 }
 
 /// `Retry-After` has no fractions; rounding down would invite a request that fails again.
