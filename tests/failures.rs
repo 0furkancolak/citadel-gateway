@@ -270,7 +270,9 @@ fn a_second_signal_skips_the_wait_for_running_requests() {
 fn a_taken_address_is_named_in_the_error() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = taken.local_addr().unwrap().to_string();
-    let example = include_str!("../gateway.example.toml").replace("127.0.0.1:8080", &address);
+    let example = include_str!("../gateway.example.toml")
+        .replace("127.0.0.1:8080", &address)
+        .replace("127.0.0.1:9464", "127.0.0.1:0");
     let config = TempFile::new(&example);
     let output = gateway_command().arg(&config.0).output().unwrap();
     assert!(!output.status.success());

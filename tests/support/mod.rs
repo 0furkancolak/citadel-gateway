@@ -290,9 +290,14 @@ pub fn upstream(handler: impl Fn(TcpStream) + Send + Sync + 'static) -> SocketAd
     address
 }
 
-/// An address on which nothing listens.
+/// An address that refuses connections until the test process ends.
 pub fn unused_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let address = socket.local_addr().unwrap();
+    // A closed socket would free the port, and the server of another test could get it.
+    std::mem::forget(socket);
+    address
 }
 
 /// Reads a head and its body, whether sized or chunked, and returns the raw text.
