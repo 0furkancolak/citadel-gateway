@@ -249,6 +249,20 @@ impl Route {
         }
     }
 
+    /// The greatest wins if several routes serve a request.
+    pub fn precedence(&self) -> (bool, usize) {
+        (self.host.is_some(), self.prefix.0.len())
+    }
+
+    pub fn strips_prefix(&self) -> bool {
+        self.strip_prefix
+    }
+
+    /// Whether some path is covered by the route as well as by the prefix.
+    pub fn shares_paths_with(&self, prefix: &PathPrefix) -> bool {
+        self.prefix.covers(&prefix.0) || prefix.covers(&self.prefix.0)
+    }
+
     fn serves(&self, host: Option<&HostName>, path: &str) -> bool {
         (self.host.is_none() || self.host.as_ref() == host) && self.prefix.covers(path)
     }
@@ -290,10 +304,7 @@ impl Route {
 /// A route for the requested host wins over one for every host, then the longest matching prefix
 /// wins, whatever the order in the config.
 pub fn find<'a>(routes: &'a [Route], host: Option<&HostName>, path: &str) -> Option<&'a Route> {
-    routes
-        .iter()
-        .filter(|route| route.serves(host, path))
-        .max_by_key(|route| (route.host.is_some(), route.prefix.0.len()))
+    routes.iter().filter(|route| route.serves(host, path)).max_by_key(|route| route.precedence())
 }
 
 /// Detects `.` and `..` segments, however often they are percent-encoded and also with path

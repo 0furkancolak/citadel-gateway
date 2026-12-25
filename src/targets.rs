@@ -125,6 +125,10 @@ impl Target {
         &self.upstream.authority
     }
 
+    pub fn weight(&self) -> u32 {
+        self.upstream.weight
+    }
+
     pub fn exclude(&self, now: Instant) {
         self.condition().excluded_until = Some(now + EXCLUSION);
     }

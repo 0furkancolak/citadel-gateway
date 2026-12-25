@@ -33,7 +33,7 @@ const MAX_KEY_BYTES: usize = 1024;
 pub struct KeyHash([u8; HASH_BYTES]);
 
 impl KeyHash {
-    fn of(key: &[u8]) -> Self {
+    pub fn of(key: &[u8]) -> Self {
         Self(Sha256::digest(key).into())
     }
 }
@@ -83,7 +83,7 @@ pub struct Client {
 
 impl Client {
     pub fn is_expired(&self, now: SystemTime) -> bool {
-        self.valid_until.is_some_and(|last_day| Date::of(now) > last_day)
+        self.valid_until.is_some_and(|last_day| last_day.has_passed(now))
     }
 
     /// Dot segments are refused here too: an upstream may resolve them to another path.

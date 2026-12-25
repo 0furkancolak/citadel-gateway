@@ -6,7 +6,7 @@ use std::hash::Hash;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::de::{Deserialize, Deserializer, Error};
 
@@ -92,6 +92,12 @@ pub struct KeyConfig {
     pub quota: Option<Quota>,
 }
 
+impl KeyConfig {
+    pub fn has_expired(&self, now: SystemTime) -> bool {
+        self.valid_until.is_some_and(|last_day| last_day.has_passed(now))
+    }
+}
+
 impl Config {
     pub fn max_connections(&self) -> u32 {
         self.max_connections.get()
@@ -163,7 +169,7 @@ fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
-fn is_printable_name(name: &str) -> bool {
+pub fn is_printable_name(name: &str) -> bool {
     !name.is_empty() && !name.chars().any(char::is_control)
 }
 

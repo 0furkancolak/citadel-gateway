@@ -130,6 +130,10 @@ impl Gateway {
         }
     }
 
+    pub fn counts_usage(&self) -> bool {
+        self.ledger.is_some()
+    }
+
     /// Writes the used quotas to the disk, which may block.
     pub fn save_usage(&self) {
         if let Some(ledger) = &self.ledger {

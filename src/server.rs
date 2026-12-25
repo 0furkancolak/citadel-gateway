@@ -89,7 +89,9 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
 fn do_file_work(gateway: &LiveGateway) {
     gateway.check_files();
     let gateway = gateway.current();
-    tokio::task::spawn_blocking(move || gateway.save_usage());
+    if gateway.counts_usage() {
+        tokio::task::spawn_blocking(move || gateway.save_usage());
+    }
 }
 
 async fn listen(address: SocketAddr, protocol: Protocol) -> io::Result<TcpListener> {

@@ -17,6 +17,7 @@ mod header_rules;
 mod headers;
 mod health;
 mod hosts;
+mod inspect;
 mod keys;
 mod limits;
 mod live;
@@ -24,6 +25,7 @@ mod log;
 mod metrics;
 mod metrics_server;
 mod monitor;
+mod new_key;
 mod peer;
 mod proxy;
 mod quota;
@@ -43,16 +45,18 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 Usage:
-  citadel-gateway <config.toml>   start the gateway
-  citadel-gateway hash-key        read an API key from stdin, print its SHA-256 for the config
-  citadel-gateway monitor <address>
-                                  watch a running gateway through its `metrics_listen` address
-  citadel-gateway --version       print the version
-  citadel-gateway --help          print this text
+  citadel-gateway <config.toml>          start the gateway
+  citadel-gateway check <config.toml>    explain what is wrong with a config, without starting
+  citadel-gateway routes <config.toml>   show which path goes where, most specific first
+  citadel-gateway new-key <name>         make a random API key and its config entry
+  citadel-gateway hash-key               read an API key from stdin, print its SHA-256 for the config
+  citadel-gateway monitor <address>      watch a running gateway through its `metrics_listen` address
+  citadel-gateway --version              print the version
+  citadel-gateway --help                 print this text
 
 Signals of a running gateway:
-  SIGHUP                          reread the config; a broken one changes nothing
-  SIGINT, SIGTERM                 finish running requests and stop; again: stop at once";
+  SIGHUP                                 reread the config; a broken one changes nothing
+  SIGINT, SIGTERM                        finish running requests and stop; again: stop at once";
 
 const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 
@@ -65,6 +69,9 @@ fn main() -> ExitCode {
         ["--help" | "-h"] => print(USAGE),
         ["--version" | "-V"] => print(VERSION),
         ["hash-key"] => report(keys::print_hash_of_stdin_key()),
+        ["new-key", name] => report(new_key::print(name)),
+        ["check", path] => report(inspect::check(Path::new(path))),
+        ["routes", path] => report(inspect::print_routes(Path::new(path))),
         ["monitor", address] => report(monitor::run(address)),
         [path] if !path.starts_with('-') => report(server::run(Path::new(path))),
         _ => {

@@ -60,6 +60,10 @@ impl Date {
         Self { year, month, day }
     }
 
+    pub fn has_passed(self, now: SystemTime) -> bool {
+        Self::of(now) > self
+    }
+
     /// Such as `2030-12`.
     pub fn month(self) -> String {
         format!("{:04}-{:02}", self.year, self.month)
