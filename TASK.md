@@ -14,6 +14,18 @@ Hız sınırı, anahtar kontrolü ve yönlendirme yapar.
 - Optional CORS policy per route: preflights without a key, listed origins, never `*` with credentials.
 - Optional limit on wrong keys per client address, and a `/healthz` without a key that can be disabled.
 - Optional WebSocket upgrades per route.
+- Optional HTTPS on the listening side; renewed certificate files are picked up without a restart. Optional `https://` upstreams with certificate checks.
+- Optional health checks (`health_path`, interval, threshold) and weights for targets.
+- Optional rate limit, timeouts and body limit per route.
+- Optional last day and daily or monthly quota per key; the quota is counted in a file that is replaced atomically.
+- Commands: `check` explains a config and listens on nothing, `routes` shows which path goes where, `new-key` makes a random key and shows it once, `monitor` is a live terminal screen.
+- Optional Prometheus `/metrics` on a separate loopback address; optional JSON access log; an `X-Request-Id` for every request.
+- Optional header rules per route; they cannot touch the headers that the gateway manages.
+- Optional address allow and deny lists; `X-Forwarded-For` names the client only when it comes from a trusted proxy.
+- Optional repeats of safe requests without a body, limited in number and only at the target that already got the request; optional circuit breaker per target.
+- Optional response cache for GET that obeys `Cache-Control` and never shares a response between keys.
+- Optional routes by host name, fixed replies and a maintenance mode; optional watching of the config file.
+- Path spelling rules, constant-time key comparison and hop-by-hop rules hold on every route kind. No output contains a key, except the first display by `new-key`.
 - Use `hyper` or a crate built on it for HTTP parsing. Do not write an HTTP parser.
 
 ## Done

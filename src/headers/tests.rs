@@ -76,3 +76,12 @@ fn a_peer_that_is_no_trusted_proxy_cannot_pretend_to_be_one() {
         assert!(!headers.contains_key(name), "{name}");
     }
 }
+
+#[test]
+fn the_request_id_reaches_the_upstream_even_if_the_client_calls_it_hop_by_hop() {
+    let mut headers = headers(&[("connection", "x-request-id"), ("x-request-id", "trace-1")]);
+    let peer = Peer { address: Ipv4Addr::LOCALHOST.into(), protocol: Protocol::Http };
+    let visitor = Visitor::new(peer, &headers, None);
+    prepare_for_upstream(&mut headers, &Authority::from_static("up:81"), &visitor).unwrap();
+    assert_eq!(headers["x-request-id"], "trace-1");
+}

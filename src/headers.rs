@@ -8,6 +8,7 @@ use hyper::http::uri::Authority;
 
 use crate::keys::API_KEY_HEADER;
 use crate::peer::{ForwardedHeaders, Visitor};
+use crate::request_id::REQUEST_ID_HEADER;
 
 #[cfg(test)]
 mod tests;
@@ -70,7 +71,11 @@ pub fn prepare_for_upstream(
     upstream: &Authority,
     visitor: &Visitor,
 ) -> Result<(), InvalidHeaderValue> {
+    let request_id = headers.get(REQUEST_ID_HEADER).cloned();
     remove_hop_by_hop(headers);
+    if let Some(request_id) = request_id {
+        headers.insert(REQUEST_ID_HEADER, request_id);
+    }
     headers.remove(API_KEY_HEADER);
     // The gateway itself answers `Expect: 100-continue` when it starts reading the body.
     headers.remove(EXPECT);
