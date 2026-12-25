@@ -85,6 +85,15 @@ pub fn until_next_month(now: SystemTime) -> Duration {
     wait
 }
 
+/// Such as `2030-12-31T23:59:59.123Z`.
+pub fn timestamp(time: SystemTime) -> String {
+    let since_1970 = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let second = since_1970.as_secs() % SECONDS_PER_DAY;
+    let (hour, minute, second) = (second / 3600, second / 60 % 60, second % 60);
+    let date = Date::of(time);
+    format!("{date}T{hour:02}:{minute:02}:{second:02}.{:03}Z", since_1970.subsec_millis())
+}
+
 fn seconds_since_1970(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

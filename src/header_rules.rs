@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::headers::{self, FORWARDED_FOR, FORWARDED_PROTO};
 use crate::keys::API_KEY_HEADER;
+use crate::request_id::REQUEST_ID_HEADER;
 
 #[cfg(test)]
 mod tests;
@@ -15,8 +16,8 @@ pub const HEADER_RULE: &str =
     "header rules need valid names and values, and cannot touch headers that the gateway manages itself";
 
 /// Changing one of these would break the connection or the gateway's own promises.
-const MANAGED: [HeaderName; 6] =
-    [API_KEY_HEADER, CONTENT_LENGTH, EXPECT, HOST, FORWARDED_FOR, FORWARDED_PROTO];
+const MANAGED: [HeaderName; 7] =
+    [API_KEY_HEADER, CONTENT_LENGTH, EXPECT, HOST, FORWARDED_FOR, FORWARDED_PROTO, REQUEST_ID_HEADER];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(try_from = "HeaderRulesConfig")]

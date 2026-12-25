@@ -43,11 +43,17 @@ struct StartupSettings {
     listen: SocketAddr,
     max_connections: u32,
     protocol: Protocol,
+    metrics_listen: Option<SocketAddr>,
 }
 
 impl StartupSettings {
     fn of(config: &Config) -> Self {
-        Self { listen: config.listen, max_connections: config.max_connections(), protocol: config.protocol() }
+        Self {
+            listen: config.listen,
+            max_connections: config.max_connections(),
+            protocol: config.protocol(),
+            metrics_listen: config.metrics_listen,
+        }
     }
 }
 

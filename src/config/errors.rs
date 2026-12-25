@@ -9,6 +9,8 @@ use crate::header_rules::HEADER_RULE;
 use crate::health::HEALTH_RULE;
 use crate::hosts::HOST_RULE;
 use crate::keys::HASH_RULE;
+use crate::log::FORMAT_RULE;
+use crate::metrics_server::METRICS_RULE;
 use crate::quota::QUOTA_RULE;
 use crate::rate_limit::RATE_RULE;
 use crate::routes::{PREFIX_RULE, RETRY_RULE, TARGET_RULE};
@@ -37,6 +39,8 @@ const RULES: &[&str] = &[
     NETWORK_RULE,
     DATE_RULE,
     QUOTA_RULE,
+    FORMAT_RULE,
+    METRICS_RULE,
 ];
 
 const FIELDS: &[&str] = &[
@@ -92,6 +96,8 @@ const FIELDS: &[&str] = &[
     "allowed_ips",
     "denied_ips",
     "trusted_proxies",
+    "access_log",
+    "metrics_listen",
     "request_headers",
     "response_headers",
     "set",

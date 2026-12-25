@@ -14,6 +14,8 @@ use crate::addresses::Network;
 use crate::calendar::Date;
 use crate::keys::KeyHash;
 use crate::limits::{Limits, milliseconds};
+use crate::log::AccessLogFormat;
+use crate::metrics_server;
 use crate::peer::Protocol;
 use crate::quota::Quota;
 use crate::rate_limit::RateLimit;
@@ -63,6 +65,11 @@ pub struct Config {
     pub denied_ips: Vec<Network>,
     /// Proxies in front of the gateway, whose `X-Forwarded-For` is believed.
     pub trusted_proxies: Option<Vec<Network>>,
+    #[serde(default)]
+    pub access_log: AccessLogFormat,
+    /// Serves `/metrics` on an address of its own.
+    #[serde(default, deserialize_with = "metrics_server::local_address")]
+    pub metrics_listen: Option<SocketAddr>,
     pub keys: Vec<KeyConfig>,
     pub routes: Vec<Route>,
 }

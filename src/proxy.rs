@@ -16,10 +16,12 @@ use crate::health::{HealthChecks, Probe};
 use crate::hosts::HostName;
 use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::limits::Limits;
-use crate::log;
+use crate::log::{self, Access, AccessLogFormat};
+use crate::metrics::{Metrics, TargetState};
 use crate::peer::{Peer, Visitor};
 use crate::quota::Ledger;
 use crate::reply::{self, Rejection, ReplyBody};
+use crate::request_id;
 use crate::routes::{self, Destination, Route};
 use crate::upstream_client::{self, UpstreamClient};
 
@@ -33,6 +35,8 @@ pub struct Gateway {
     ledger: Option<Arc<Ledger>>,
     address_rules: AddressRules,
     trusted_proxies: Option<Vec<Network>>,
+    access_log: AccessLogFormat,
+    metrics: Arc<Metrics>,
     health_check: bool,
     routes: Vec<Route>,
     limits: Limits,
@@ -67,6 +71,8 @@ impl Gateway {
             ledger,
             address_rules: AddressRules { allowed: config.allowed_ips, denied: config.denied_ips },
             trusted_proxies: config.trusted_proxies,
+            access_log: config.access_log,
+            metrics: Arc::default(),
             health_check: config.health_check,
             routes: config.routes,
             health_checks: HealthChecks::default(),
@@ -99,7 +105,8 @@ impl Gateway {
     pub fn succeeded_by(&self, mut config: Config) -> Result<Self, String> {
         let ledger = self.ledger_for(config.usage_file.as_deref())?;
         let keys = self.keys.succeeded_by(std::mem::take(&mut config.keys), config.rate_limit);
-        let mut successor = Self { keys, ..Self::with_ledger(config, ledger)? };
+        let metrics = self.metrics.clone();
+        let mut successor = Self { keys, metrics, ..Self::with_ledger(config, ledger)? };
         if let (Some(old), Some(new)) = (&self.failed_keys, &mut successor.failed_keys) {
             old.change_limit(new.limit(), Instant::now());
             *new = old.clone();
@@ -127,10 +134,26 @@ impl Gateway {
         }
     }
 
-    pub async fn handle(&self, request: Request<Incoming>, peer: Peer) -> Response<ReplyBody> {
+    pub fn metrics_text(&self) -> String {
+        let now = Instant::now();
+        let states = self.routes.iter().filter_map(|route| Some((route, route.targets()?))).flat_map(
+            |(route, targets)| {
+                targets.iter().map(move |target| TargetState {
+                    route: route.name().to_string(),
+                    target: target.authority().to_string(),
+                    works: targets.works(target, now),
+                })
+            },
+        );
+        self.metrics.to_text(&states.collect::<Vec<_>>())
+    }
+
+    pub async fn handle(&self, mut request: Request<Incoming>, peer: Peer) -> Response<ReplyBody> {
         let started = Instant::now();
         let method = request.method().clone();
         let uri = request.uri().clone();
+        let request_id = request_id::for_request(request.headers());
+        request_id::attach(&request_id, request.headers_mut());
         let visitor = Visitor::new(peer, request.headers(), self.trusted_proxies.as_deref());
         let caller = self.identify(request.headers(), &visitor);
         let client_name = caller.as_ref().ok().map(|client| client.name.as_str());
@@ -138,6 +161,8 @@ impl Gateway {
         let origin = request.headers().get(ORIGIN).cloned();
         let route = self.route_for(&request);
         let cors = route.ok().and_then(|route| route.cors.as_ref());
+        // Strangers must not fill the statistics of a route by guessing its path.
+        let route_name = route.ok().filter(|_| client_name.is_some()).map(|route| route.name().to_string());
 
         let is_admitted = self.address_rules.admit(visitor.client);
         let answer = match cors.and_then(|policy| policy.answer_preflight(&request)) {
@@ -149,14 +174,21 @@ impl Gateway {
         if let Some(policy) = cors {
             policy.apply(origin.as_ref(), response.headers_mut());
         }
+        request_id::attach(&request_id, response.headers_mut());
 
-        log::access(&log::Access {
+        let elapsed = started.elapsed();
+        self.metrics.record(route_name.as_deref(), client_name, response.status(), elapsed);
+        let entry = Access {
+            request_id: &request_id,
+            address: visitor.client,
             client: client_name,
             method: &method,
+            route: route_name.as_deref(),
             path: uri.path(),
             status: response.status(),
-            elapsed: started.elapsed(),
-        });
+            elapsed,
+        };
+        log::access(&entry, self.access_log);
         response
     }
 

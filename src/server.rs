@@ -24,6 +24,7 @@ use crate::config::{self, Config};
 use crate::connections::{Connections, OpenConnection};
 use crate::live::LiveGateway;
 use crate::log;
+use crate::metrics_server;
 use crate::peer::{Peer, Protocol};
 use crate::signals::{Demand, Signals};
 
@@ -51,7 +52,13 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
     let mut signals = Signals::register().map_err(|error| format!("cannot handle signals: {error}"))?;
     let (address, protocol) = (config.listen, config.protocol());
     let max_connections = config.max_connections();
+    let metrics_address = config.metrics_listen;
     let gateway = Arc::new(LiveGateway::start(config_path.to_owned(), config)?);
+    if let Some(address) = metrics_address {
+        metrics_server::start(address, gateway.clone())
+            .await
+            .map_err(|error| format!("cannot listen on {address}: {error}"))?;
+    }
     let listener =
         listen(address, protocol).await.map_err(|error| format!("cannot listen on {address}: {error}"))?;
 
