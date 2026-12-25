@@ -51,21 +51,17 @@ impl Signals {
     }
 }
 
-/// Which standard streams are a working terminal. A terminal that hung up no longer counts.
+/// Which outputs are a working terminal. A terminal that hung up no longer counts. The input is left
+/// out, because `nohup` does not replace it on macOS.
 #[derive(PartialEq, Eq)]
 struct AttachedTerminals {
-    input: bool,
     output: bool,
     errors: bool,
 }
 
 impl AttachedTerminals {
     fn now() -> Self {
-        Self {
-            input: is_working_terminal(&io::stdin()),
-            output: is_working_terminal(&io::stdout()),
-            errors: is_working_terminal(&io::stderr()),
-        }
+        Self { output: is_working_terminal(&io::stdout()), errors: is_working_terminal(&io::stderr()) }
     }
 }
 
