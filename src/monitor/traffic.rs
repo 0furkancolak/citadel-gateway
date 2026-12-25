@@ -142,7 +142,7 @@ fn lines(
                 total_requests: counts.requests,
                 client_errors_per_second: per_second(added.client_errors),
                 server_errors_per_second: per_second(added.server_errors),
-                mean_milliseconds: has_timing.then(|| added.seconds / added.timed_requests * 1000.0),
+                mean_milliseconds: has_timing.then_some(added.seconds / added.timed_requests * 1000.0),
             }
         })
         .collect();
