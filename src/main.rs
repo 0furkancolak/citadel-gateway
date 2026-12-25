@@ -26,6 +26,7 @@ mod metrics;
 mod metrics_server;
 mod monitor;
 mod new_key;
+mod open_files;
 mod peer;
 mod proxy;
 mod quota;

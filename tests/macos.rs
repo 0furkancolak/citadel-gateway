@@ -35,3 +35,13 @@ fn a_closed_terminal_window_stops_the_gateway_but_a_reload_request_does_not() {
     }
     assert!(stopped, "the gateway lives on without its terminal");
 }
+
+#[test]
+fn a_low_limit_of_open_files_does_not_break_connections() {
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", "ulimit -Sn 40 && exec \"$0\" \"$1\"", env!("CARGO_BIN_EXE_citadel-gateway")]);
+    let gateway = Gateway::start_through(shell, &Settings::default().to_toml(echo_upstream()));
+    let _idle: Vec<_> = (0..60).map(|_| gateway.connect()).collect();
+    assert_eq!(gateway.get("/up", KEY).status, 200, "{}", gateway.output());
+    assert!(!gateway.output().contains("cannot accept"), "{}", gateway.output());
+}
