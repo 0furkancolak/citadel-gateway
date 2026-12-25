@@ -17,7 +17,18 @@ cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-Mac'te paket tanınan bir geliştirici tarafından imzalanmamışsa sistem programı açmayabilir. Önce `shasum -a 256` çıktısını `SHA256SUMS` ile karşılaştırıp sonra `xattr -d com.apple.quarantine citadel-gateway` komutunu çalıştırabilirsiniz.
+Mac'te:
+
+```sh
+shasum -a 256 --ignore-missing -c SHA256SUMS
+unzip citadel-gateway-0.1.0-aarch64-apple-darwin.zip
+cd citadel-gateway-0.1.0-aarch64-apple-darwin
+./citadel-gateway --version
+```
+
+Paket tanınan bir geliştirici tarafından imzalanmamışsa macOS programı açmayabilir. Sağlama toplamı doğruysa `xattr -d com.apple.quarantine citadel-gateway` komutunu çalıştırabilirsiniz.
+
+Programı her klasörden adıyla çağırmak isterseniz `~/.local/bin` klasörüne kopyalayabilirsiniz. Bu klasör macOS'ta `PATH` içinde değildir, `~/.zshrc` dosyasına şu satırı ekleyebilirsiniz: `export PATH="$HOME/.local/bin:$PATH"`
 
 **Kaynaktan:** Rust'ın güncel kararlı sürümü ve bir C derleyicisi yeterlidir (TLS kitaplığı `aws-lc-rs` C kodu içerir). Mac'te derleyici Xcode komut satırı araçlarıyla gelir.
 
@@ -190,7 +201,8 @@ Kodun düzeni:
 | `routes.rs`, `hosts.rs`, `limits.rs`, `headers.rs`, `header_rules.rs`, `fixed_reply.rs`, `cors.rs`, `websocket.rs` | Yolla ilgili kurallar |
 | `targets.rs`, `health.rs`, `breaker.rs`, `upstream_client.rs` | Hedef seçimi ve servis bağlantıları |
 | `cache.rs`, `body.rs` | Yanıt önbelleği, akan gövdelerin sınırları |
-| `live.rs`, `signals.rs`, `file_watch.rs` | Ayarı ve sertifikayı yeniden okuma |
+| `live.rs`, `signals.rs`, `file_watch.rs` | Ayarı ve sertifikayı yeniden okuma, sinyaller |
+| `open_files.rs` | macOS'ta açık dosya sınırını yükseltme |
 | `log.rs`, `request_id.rs`, `metrics.rs`, `metrics_server.rs`, `monitor.rs` | Günlük, ölçümler ve izleme ekranı |
 | `config.rs`, `inspect.rs`, `new_key.rs`, `reply.rs`, `calendar.rs` | Yapılandırma, komutlar, hata yanıtları, tarih hesabı |
 
@@ -220,10 +232,13 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 
 ## Sınırlar
 
-- **macOS'ta denenmedi.** Geliştirme Linux'ta yapıldı. Kod `aarch64-apple-darwin` hedefi için `cargo clippy` denetiminden geçti, ancak Mac'te bağlanıp çalıştırılmadı. Bu denetimde TLS kitaplığının C kodu derlenmedi. Mac'e özgü kod yoktur, ancak dosya izleme, `monitor` ekranı ve sistem kök sertifikalarının okunması da Mac'te denenmedi.
+- macOS'ta yalnızca macOS 27.3, Apple M4 üzerinde, kaynaktan derlenip yerel servislerle denendi: komutlar, hata yanıtları, akış, WebSocket, CORS, ayarın ve sertifikanın yeniden okunması, kota dosyası, kapanma, IPv6 ve `monitor` ekranı. Hazır paket, gerçek bir terminal penceresi, herkese açık bir https servis, launchd ile sürekli çalıştırma ve uzun süreli yük denenmedi.
+- Her istek iki açık dosya kullanabilir (istemci ve servis bağlantısı). macOS'ta program açık dosya sınırını `max_connections` değerine göre kendisi yükseltir, Linux'ta sınırı (`ulimit -n`) sizin ayarlamanız gerekebilir.
+- macOS'ta `monitor` standart girdisi bir terminal değilse (`< /dev/null` gibi) açılmaz.
 - Sertifika alınmaz veya yenilenmez (Let's Encrypt yoktur), dosyayı başka bir araç hazırlamalıdır. Tek sertifika kullanılır, alan adına göre sertifika seçilmez. İstemci sertifikası desteklenmez, sertifikanın bitiş tarihi için uyarı verilmez.
 - TLS açılmazsa anahtarlar ağda açık gider. `127.0.0.1` dışında TLS'siz dinlerken program uyarı yazar.
 - `openssl req -x509` ile üretilen sertifika varsayılan olarak CA sertifikasıdır ve https servis olarak reddedilir. Üretirken `-addext basicConstraints=critical,CA:FALSE` eklenmelidir.
+- macOS'un kendi `openssl` programı (LibreSSL) eliptik eğri anahtarını varsayılan olarak TLS kitaplığının kabul etmediği bir biçimde yazar ve program `certificate` ile `private_key` birlikte kullanılamaz der. Üretirken `-pkeyopt ec_param_enc:named_curve` eklenmelidir.
 - Yalnızca HTTP/1.1 desteklenir. HTTP/2, gRPC ve trailer başlıkları yoktur. WebSocket dışındaki protokol yükseltmeleri geçmez.
 - Hız sınırı, önbellek ve ölçümler bellekte tutulur: program yeniden başlayınca sıfırlanır, birden fazla kopya arasında paylaşılmaz.
 - Program çökerse veya zorla kapatılırsa son bir saniyenin kota sayımı kaybolabilir. Aynı `usage_file` iki kopya tarafından kullanılamaz.

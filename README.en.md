@@ -29,7 +29,18 @@ cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-If macOS refuses to open the program because the package is not signed by a known developer, check the checksum first and then run `xattr -d com.apple.quarantine citadel-gateway`.
+On macOS:
+
+```sh
+shasum -a 256 --ignore-missing -c SHA256SUMS
+unzip citadel-gateway-0.1.0-aarch64-apple-darwin.zip
+cd citadel-gateway-0.1.0-aarch64-apple-darwin
+./citadel-gateway --version
+```
+
+If macOS refuses to open the program because the package is not signed by a known developer, and the checksum was right, run `xattr -d com.apple.quarantine citadel-gateway`.
+
+To call it by name from any folder, copy it to `~/.local/bin`. That folder is not in `PATH` on macOS; this line in `~/.zshrc` adds it: `export PATH="$HOME/.local/bin:$PATH"`
 
 **From source.** You need the current stable Rust and a C compiler:
 
@@ -92,7 +103,10 @@ Every setting is in [gateway.example.toml](gateway.example.toml), with comments 
 - A crash can lose the quota counts of about the last second.
 - A request that was already sent is repeated only at the same target, and only if it is safe to repeat.
 - Hashes are unsalted SHA-256: good for long random keys, not for guessable passwords.
-- It has not been run on macOS yet; only the Rust code was checked for that system.
+- On macOS it was tried only on macOS 27.3, Apple M4, built from source and with local services: commands, error answers, streaming, WebSocket, CORS, rereading the config and the certificate, the quota file, shutdown, IPv6 and the `monitor` screen. The release package, a real terminal window, a public https service, running under launchd and long load were not tried.
+- A request can use two open files (client and service connection). On macOS the program raises its limit of open files to fit `max_connections`; on Linux you may have to raise it yourself (`ulimit -n`).
+- On macOS, `monitor` does not open when its standard input is not a terminal.
+- The `openssl` of macOS (LibreSSL) writes elliptic curve keys in a form that the TLS library refuses by default. Add `-pkeyopt ec_param_enc:named_curve`.
 
 The [Turkish README](README.md) has the full list and describes every step a request takes.
 
