@@ -95,7 +95,7 @@ Diğer komutlar:
 /users      -> http://127.0.0.1:9001 | http://127.0.0.1:9003 (weight 2)
 ```
 
-`monitor 127.0.0.1:9464` ekranından kısaltılmış bir örnek (anahtarlar için de aynı tablo vardır):
+`monitor 127.0.0.1:9464` ekranından kısaltılmış bir örnek (anahtarlar için de süre sütunu olmayan benzer bir tablo vardır):
 
 ```
 citadel-gateway 127.0.0.1:9464   19.0 req/s
@@ -210,6 +210,7 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 - `allowed_prefixes` yalnızca yola bakar: aynı yol birden çok alan adında varsa anahtar hepsinde kullanabilir. `host` tek bir ad alır, `*.example` gibi kalıplar yoktur.
 - Gönderilmiş bir istek yeniden denenirken başka hedefe geçmez. TASK.md yalnızca hiç gönderilmemiş isteğin hedef değiştirmesine izin verir.
 - Önbellek `Expires` ve `ETag` kullanmaz, süresi geçen kopyayı servise sorarak tazelemez. 1 MiB'tan büyük yanıtlar tutulmaz. Ayar yeniden okununca önbellek boşalır. Aynı anda gelen eş istekler birleştirilmez.
+- Yanıt süresi yalnızca yol başına ölçülür, anahtar başına ölçülmez.
 - `monitor` geçmişi saklamaz, yalnızca son saniyeyi gösterir. Sayılar bütün 4xx ve 5xx yanıtlarını kapsar, ağ geçidinin kendi yanıtları ile servisinkiler ayrılmaz.
 - `strip_prefix` açıkken yalnızca `/` ile başlayan `Location` değerleri çevrilir. Tam adresler (`http://...`), çerez yolları ve sayfaların içindeki bağlantılar değişmez.
 - `strip_prefix`, servisin ön ekten habersiz olduğunu varsayar. Servis yönlendirmelerine ön eki kendisi ekliyorsa istemciye iki kez eklenmiş yol gider (`/s/login` yerine `/s/s/login`). Böyle bir servis için `strip_prefix` kapatılmalı ya da servisin taban yolu ayarı boş bırakılmalıdır.

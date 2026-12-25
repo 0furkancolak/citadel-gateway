@@ -11,9 +11,17 @@ use ratatui::widgets::{Block, Cell, Paragraph, Row, Table};
 use super::Status;
 use super::traffic::{Line, TargetLine, Traffic};
 
-const NUMBER_COLUMNS: [&str; 5] = ["req/s", "total", "4xx/s", "5xx/s", "avg ms"];
+const COUNT_COLUMNS: [&str; 4] = ["req/s", "total", "4xx/s", "5xx/s"];
+const DURATION_COLUMN: &str = "avg ms";
 const NUMBER_WIDTH: u16 = 9;
 const HEADER_AND_BORDERS: u16 = 3;
+
+/// The gateway measures durations per route only, to keep the number of metrics small.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Durations {
+    Shown,
+    NotMeasured,
+}
 
 pub fn draw(frame: &mut Frame, address: SocketAddr, status: &Status, traffic: &Traffic) {
     let target_rows = u16::try_from(traffic.targets().len()).unwrap_or(u16::MAX);
@@ -26,8 +34,8 @@ pub fn draw(frame: &mut Frame, address: SocketAddr, status: &Status, traffic: &T
     ])
     .areas(frame.area());
     frame.render_widget(title_line(address, status, traffic), title);
-    draw_lines(frame, routes, "Routes", &traffic.routes);
-    draw_lines(frame, keys, "Keys", &traffic.keys);
+    draw_lines(frame, routes, "Routes", &traffic.routes, Durations::Shown);
+    draw_lines(frame, keys, "Keys", &traffic.keys, Durations::NotMeasured);
     draw_targets(frame, targets, traffic.targets());
     frame.render_widget(
         Paragraph::new("q quits. Lines named - are requests without a valid key or route.").dim(),
@@ -46,28 +54,34 @@ fn title_line(address: SocketAddr, status: &Status, traffic: &Traffic) -> TextLi
     }
 }
 
-fn draw_lines(frame: &mut Frame, area: Rect, title: &'static str, lines: &[Line]) {
-    let header = [Cell::from("name")].into_iter().chain(NUMBER_COLUMNS.map(number_cell));
-    let widths =
-        [Constraint::Fill(1)].into_iter().chain(NUMBER_COLUMNS.map(|_| Constraint::Length(NUMBER_WIDTH)));
-    let table = Table::new(lines.iter().map(traffic_row), widths)
+fn draw_lines(frame: &mut Frame, area: Rect, title: &'static str, lines: &[Line], durations: Durations) {
+    let mut columns = COUNT_COLUMNS.to_vec();
+    if durations == Durations::Shown {
+        columns.push(DURATION_COLUMN);
+    }
+    let number_widths = columns.iter().map(|_| Constraint::Length(NUMBER_WIDTH));
+    let widths = [Constraint::Fill(1)].into_iter().chain(number_widths);
+    let header = [Cell::from("name")].into_iter().chain(columns.iter().copied().map(number_cell));
+    let table = Table::new(lines.iter().map(|line| traffic_row(line, durations)), widths)
         .header(Row::new(header).bold())
         .block(Block::bordered().title(title));
     frame.render_widget(table, area);
 }
 
-fn traffic_row(line: &Line) -> Row<'static> {
-    let mean = line.mean_milliseconds.map_or("-".to_owned(), |mean| format!("{mean:.1}"));
+fn traffic_row(line: &Line, durations: Durations) -> Row<'static> {
     let server_errors = number_cell(format!("{:.1}", line.server_errors_per_second));
     let has_server_errors = line.server_errors_per_second > 0.0;
-    Row::new([
+    let mut cells = vec![
         Cell::from(line.name.clone()),
         number_cell(format!("{:.1}", line.requests_per_second)),
         number_cell(format!("{:.0}", line.total_requests)),
         number_cell(format!("{:.1}", line.client_errors_per_second)),
         server_errors.style(if has_server_errors { Style::new().red() } else { Style::new() }),
-        number_cell(mean),
-    ])
+    ];
+    if durations == Durations::Shown {
+        cells.push(number_cell(line.mean_milliseconds.map_or("-".to_owned(), |mean| format!("{mean:.1}"))));
+    }
+    Row::new(cells)
 }
 
 fn number_cell(text: impl Into<String>) -> Cell<'static> {

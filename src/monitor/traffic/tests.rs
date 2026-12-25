@@ -81,3 +81,14 @@ fn a_lost_connection_is_visible_and_tiny_screens_do_not_crash() {
         screen(&Status::Connected, width, height);
     }
 }
+
+#[test]
+fn only_the_routes_table_has_a_duration_column() {
+    let screen = screen(&Status::Connected, 90, 20);
+    let (routes, keys) = screen.split_once("Keys").unwrap();
+    assert!(routes.contains("avg ms"), "{screen}");
+    assert!(
+        keys.contains("req/s") && !keys.contains("avg ms"),
+        "durations are not measured per key\n{screen}"
+    );
+}
