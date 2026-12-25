@@ -1,8 +1,13 @@
 //! What the operating system asks of the running program.
 
-use std::io::{self, IsTerminal};
+use std::fs::File;
+use std::io::{self, IsTerminal, Write};
+use std::os::fd::AsFd;
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
+
+/// `EIO`, the same number on Linux and macOS.
+const INPUT_OUTPUT_ERROR: i32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Demand {
@@ -57,9 +62,19 @@ struct AttachedTerminals {
 impl AttachedTerminals {
     fn now() -> Self {
         Self {
-            input: io::stdin().is_terminal(),
-            output: io::stdout().is_terminal(),
-            errors: io::stderr().is_terminal(),
+            input: is_working_terminal(&io::stdin()),
+            output: is_working_terminal(&io::stdout()),
+            errors: is_working_terminal(&io::stderr()),
         }
     }
+}
+
+fn is_working_terminal(stream: &(impl IsTerminal + AsFd)) -> bool {
+    stream.is_terminal() && !has_hung_up(stream)
+}
+
+/// macOS still calls it a terminal after its window was closed, but refuses even an empty write.
+fn has_hung_up(terminal: &impl AsFd) -> bool {
+    let empty_write = terminal.as_fd().try_clone_to_owned().and_then(|copy| File::from(copy).write(&[]));
+    empty_write.is_err_and(|error| error.raw_os_error() == Some(INPUT_OUTPUT_ERROR))
 }
