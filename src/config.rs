@@ -10,9 +10,12 @@ use std::time::Duration;
 
 use serde::de::{Deserialize, Deserializer, Error};
 
+use crate::addresses::Network;
+use crate::calendar::Date;
 use crate::keys::KeyHash;
 use crate::limits::{Limits, milliseconds};
 use crate::peer::Protocol;
+use crate::quota::Quota;
 use crate::rate_limit::RateLimit;
 use crate::routes::{PathPrefix, Route};
 use crate::tls::TlsFiles;
@@ -52,6 +55,14 @@ pub struct Config {
     /// Answers `/healthz` without a key.
     #[serde(default = "enabled")]
     pub health_check: bool,
+    /// Where the requests of keys with a quota are counted.
+    pub usage_file: Option<PathBuf>,
+    /// Without this list every address may connect.
+    pub allowed_ips: Option<Vec<Network>>,
+    #[serde(default)]
+    pub denied_ips: Vec<Network>,
+    /// Proxies in front of the gateway, whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: Option<Vec<Network>>,
     pub keys: Vec<KeyConfig>,
     pub routes: Vec<Route>,
 }
@@ -65,6 +76,10 @@ pub struct KeyConfig {
     pub rate_limit: Option<RateLimit>,
     /// Without this list the key may use every route.
     pub allowed_prefixes: Option<Vec<PathPrefix>>,
+    /// The last day, in UTC, on which the key works.
+    pub valid_until: Option<Date>,
+    /// Needs `usage_file`.
+    pub quota: Option<Quota>,
 }
 
 impl Config {
@@ -93,7 +108,7 @@ impl Config {
     /// Files named in the config are found next to it, wherever the gateway is started.
     fn resolve_paths(&mut self, config_directory: &Path) {
         let tls_files = self.tls.iter_mut().flat_map(TlsFiles::paths_mut);
-        for path in tls_files.chain(&mut self.upstream_ca) {
+        for path in tls_files.chain(&mut self.upstream_ca).chain(&mut self.usage_file) {
             *path = config_directory.join(&*path);
         }
     }
@@ -110,6 +125,12 @@ impl Config {
                     "`allowed_prefixes` must not be empty: leave it out to allow every path".to_owned()
                 );
             }
+        }
+        if self.allowed_ips.as_ref().is_some_and(Vec::is_empty) {
+            return Err("`allowed_ips` must not be empty: leave it out to allow every address".to_owned());
+        }
+        if self.usage_file.is_none() && self.keys.iter().any(|key| key.quota.is_some()) {
+            return Err("`quota` needs a `usage_file` to count in".to_owned());
         }
         require_unique("key name", self.keys.iter().map(|key| &key.name))?;
         require_unique("key sha256", self.keys.iter().map(|key| &key.sha256))?;

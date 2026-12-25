@@ -1,12 +1,14 @@
 //! The path of one request: identify, limit, route, forward.
 
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderMap, ORIGIN};
 use hyper::{Method, Request, Response};
 
+use crate::addresses::{AddressRules, Network};
 use crate::config::Config;
 use crate::failed_keys::FailedKeys;
 use crate::forward::Forwarding;
@@ -15,7 +17,8 @@ use crate::hosts::HostName;
 use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::limits::Limits;
 use crate::log;
-use crate::peer::Peer;
+use crate::peer::{Peer, Visitor};
+use crate::quota::Ledger;
 use crate::reply::{self, Rejection, ReplyBody};
 use crate::routes::{self, Destination, Route};
 use crate::upstream_client::{self, UpstreamClient};
@@ -27,6 +30,9 @@ pub struct Gateway {
     pub shutdown_timeout: Duration,
     keys: KeyRing,
     failed_keys: Option<Arc<FailedKeys>>,
+    ledger: Option<Arc<Ledger>>,
+    address_rules: AddressRules,
+    trusted_proxies: Option<Vec<Network>>,
     health_check: bool,
     routes: Vec<Route>,
     limits: Limits,
@@ -36,6 +42,15 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn new(config: Config) -> Result<Self, String> {
+        let ledger = config.usage_file.as_deref().map(Ledger::open).transpose()?;
+        Self::with_ledger(config, ledger.map(Arc::new))
+    }
+
+    fn with_ledger(config: Config, ledger: Option<Arc<Ledger>>) -> Result<Self, String> {
+        if let Some(ledger) = &ledger {
+            // Better to fail now than to notice later that nothing was counted.
+            ledger.try_save()?;
+        }
         let defaults = config.limits();
         let of_routes = config.routes.iter().map(|route| route.limits.or(defaults));
         let all_limits: Vec<Limits> = of_routes.chain([defaults]).collect();
@@ -49,6 +64,9 @@ impl Gateway {
             limits: defaults,
             keys: KeyRing::new(config.keys, config.rate_limit),
             failed_keys: config.failed_key_limit.map(|limit| Arc::new(FailedKeys::new(limit))),
+            ledger,
+            address_rules: AddressRules { allowed: config.allowed_ips, denied: config.denied_ips },
+            trusted_proxies: config.trusted_proxies,
             health_check: config.health_check,
             routes: config.routes,
             health_checks: HealthChecks::default(),
@@ -79,8 +97,9 @@ impl Gateway {
 
     /// A gateway for a changed config that remembers who used how much of which limit.
     pub fn succeeded_by(&self, mut config: Config) -> Result<Self, String> {
+        let ledger = self.ledger_for(config.usage_file.as_deref())?;
         let keys = self.keys.succeeded_by(std::mem::take(&mut config.keys), config.rate_limit);
-        let mut successor = Self { keys, ..Self::new(config)? };
+        let mut successor = Self { keys, ..Self::with_ledger(config, ledger)? };
         if let (Some(old), Some(new)) = (&self.failed_keys, &mut successor.failed_keys) {
             old.change_limit(new.limit(), Instant::now());
             *new = old.clone();
@@ -93,20 +112,38 @@ impl Gateway {
         Ok(successor.with_health_checks())
     }
 
+    fn ledger_for(&self, path: Option<&Path>) -> Result<Option<Arc<Ledger>>, String> {
+        let known = self.ledger.as_ref().filter(|ledger| Some(ledger.path()) == path);
+        match known {
+            Some(ledger) => Ok(Some(ledger.clone())),
+            None => Ok(path.map(Ledger::open).transpose()?.map(Arc::new)),
+        }
+    }
+
+    /// Writes the used quotas to the disk, which may block.
+    pub fn save_usage(&self) {
+        if let Some(ledger) = &self.ledger {
+            ledger.save();
+        }
+    }
+
     pub async fn handle(&self, request: Request<Incoming>, peer: Peer) -> Response<ReplyBody> {
         let started = Instant::now();
         let method = request.method().clone();
         let uri = request.uri().clone();
-        let caller = self.identify(request.headers(), peer);
+        let visitor = Visitor::new(peer, request.headers(), self.trusted_proxies.as_deref());
+        let caller = self.identify(request.headers(), &visitor);
         let client_name = caller.as_ref().ok().map(|client| client.name.as_str());
 
         let origin = request.headers().get(ORIGIN).cloned();
         let route = self.route_for(&request);
         let cors = route.ok().and_then(|route| route.cors.as_ref());
 
+        let is_admitted = self.address_rules.admit(visitor.client);
         let answer = match cors.and_then(|policy| policy.answer_preflight(&request)) {
+            _ if !is_admitted => Err(Rejection::AddressRefused),
             Some(preflight) => Ok(preflight),
-            None => self.answer(request, route, caller, peer).await,
+            None => self.answer(request, route, caller, &visitor).await,
         };
         let mut response = answer.unwrap_or_else(Rejection::into_response);
         if let Some(policy) = cors {
@@ -123,22 +160,23 @@ impl Gateway {
         response
     }
 
-    fn identify(&self, headers: &HeaderMap, peer: Peer) -> Result<&Client, Rejection> {
+    fn identify(&self, headers: &HeaderMap, visitor: &Visitor) -> Result<&Client, Rejection> {
         if !headers.contains_key(API_KEY_HEADER) {
             return Err(Rejection::Unauthorized);
         }
         let now = Instant::now();
         if let Some(failed_keys) = &self.failed_keys {
             failed_keys
-                .check(peer.address, now)
+                .check(visitor.client, now)
                 .map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         }
-        self.keys.identify(headers).ok_or_else(|| {
+        let client = self.keys.identify(headers).ok_or_else(|| {
             if let Some(failed_keys) = &self.failed_keys {
-                failed_keys.record(peer.address, now);
+                failed_keys.record(visitor.client, now);
             }
             Rejection::Unauthorized
-        })
+        })?;
+        if client.is_expired(SystemTime::now()) { Err(Rejection::KeyExpired) } else { Ok(client) }
     }
 
     /// Requests with a key are left alone, because a route may cover the same path.
@@ -154,7 +192,7 @@ impl Gateway {
         request: Request<Incoming>,
         route: Result<&Route, Rejection>,
         caller: Result<&Client, Rejection>,
-        peer: Peer,
+        visitor: &Visitor,
     ) -> Result<Response<ReplyBody>, Rejection> {
         if self.is_health_check(&request) {
             return Ok(reply::healthy());
@@ -169,14 +207,24 @@ impl Gateway {
         if let Some(bucket) = &route.bucket {
             bucket.take(now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         }
-        self.serve(request, route, peer).await
+        self.count_against_quota(client)?;
+        self.serve(request, route, visitor).await
+    }
+
+    fn count_against_quota(&self, client: &Client) -> Result<(), Rejection> {
+        let (Some(ledger), Some(quota)) = (&self.ledger, &client.quota) else {
+            return Ok(());
+        };
+        ledger
+            .count(&client.name, quota, SystemTime::now())
+            .map_err(|retry_after| Rejection::QuotaUsedUp { retry_after })
     }
 
     async fn serve(
         &self,
         request: Request<Incoming>,
         route: &Route,
-        peer: Peer,
+        visitor: &Visitor,
     ) -> Result<Response<ReplyBody>, Rejection> {
         if route.maintenance {
             return Err(Rejection::Maintenance);
@@ -188,7 +236,7 @@ impl Gateway {
         let mut response = match &route.destination {
             Destination::Reply(reply) => reply.to_response(),
             Destination::Upstream(targets) => {
-                Forwarding { http: &self.http, route, targets, limits, peer }.run(request).await?
+                Forwarding { http: &self.http, route, targets, limits, visitor }.run(request).await?
             }
         };
         route.response_headers.apply(response.headers_mut());

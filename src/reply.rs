@@ -17,6 +17,9 @@ pub enum Rejection {
     InvalidPath,
     InvalidBody,
     Unauthorized,
+    KeyExpired,
+    AddressRefused,
+    QuotaUsedUp { retry_after: Duration },
     Forbidden,
     NoRoute,
     ClientTooSlow,
@@ -32,12 +35,12 @@ impl Rejection {
     fn status(self) -> StatusCode {
         match self {
             Self::InvalidPath | Self::InvalidBody => StatusCode::BAD_REQUEST,
-            Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Unauthorized | Self::KeyExpired => StatusCode::UNAUTHORIZED,
+            Self::Forbidden | Self::AddressRefused => StatusCode::FORBIDDEN,
             Self::NoRoute => StatusCode::NOT_FOUND,
             Self::ClientTooSlow => StatusCode::REQUEST_TIMEOUT,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } | Self::QuotaUsedUp { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::UpstreamFailed => StatusCode::BAD_GATEWAY,
             Self::UpstreamTimedOut => StatusCode::GATEWAY_TIMEOUT,
             Self::Maintenance | Self::CircuitOpen { .. } => StatusCode::SERVICE_UNAVAILABLE,
@@ -49,6 +52,9 @@ impl Rejection {
             Self::InvalidPath => r#"{"error":"path contains dot segments"}"#,
             Self::InvalidBody => r#"{"error":"request body could not be read"}"#,
             Self::Unauthorized => r#"{"error":"missing or invalid X-API-Key"}"#,
+            Self::KeyExpired => r#"{"error":"this key has expired"}"#,
+            Self::AddressRefused => r#"{"error":"this address may not use the gateway"}"#,
+            Self::QuotaUsedUp { .. } => r#"{"error":"quota used up"}"#,
             Self::Forbidden => r#"{"error":"this key may not use this path"}"#,
             Self::NoRoute => r#"{"error":"no route for this path"}"#,
             Self::ClientTooSlow => r#"{"error":"request body arrived too slowly"}"#,
@@ -68,10 +74,12 @@ impl Rejection {
         *response.status_mut() = self.status();
         let headers = response.headers_mut();
         match self {
-            Self::Unauthorized => {
+            Self::Unauthorized | Self::KeyExpired => {
                 headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("ApiKey"));
             }
-            Self::RateLimited { retry_after } | Self::CircuitOpen { retry_after } => {
+            Self::RateLimited { retry_after }
+            | Self::QuotaUsedUp { retry_after }
+            | Self::CircuitOpen { retry_after } => {
                 headers.insert(RETRY_AFTER, whole_seconds(retry_after).into());
             }
             _ => {}

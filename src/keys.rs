@@ -3,14 +3,16 @@
 use std::fmt;
 use std::io::{self, Read};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use hyper::header::{HeaderMap, HeaderName};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
+use crate::calendar::Date;
 use crate::config::KeyConfig;
+use crate::quota::Quota;
 use crate::rate_limit::{RateLimit, TokenBucket};
 use crate::routes::{PathPrefix, has_dot_segment};
 
@@ -75,9 +77,15 @@ pub struct Client {
     pub bucket: Arc<TokenBucket>,
     hash: KeyHash,
     allowed_prefixes: Option<Vec<PathPrefix>>,
+    valid_until: Option<Date>,
+    pub quota: Option<Quota>,
 }
 
 impl Client {
+    pub fn is_expired(&self, now: SystemTime) -> bool {
+        self.valid_until.is_some_and(|last_day| Date::of(now) > last_day)
+    }
+
     /// Dot segments are refused here too: an upstream may resolve them to another path.
     pub fn may_access(&self, path: &str) -> bool {
         match &self.allowed_prefixes {
@@ -96,6 +104,8 @@ impl KeyRing {
             bucket: Arc::new(TokenBucket::new(key.rate_limit.unwrap_or(default_limit))),
             hash: key.sha256,
             allowed_prefixes: key.allowed_prefixes,
+            valid_until: key.valid_until,
+            quota: key.quota,
         });
         Self(clients.collect())
     }

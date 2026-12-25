@@ -1,7 +1,9 @@
 //! A small HTTP gateway: routes by path prefix, checks API keys and limits request rates.
 
+mod addresses;
 mod body;
 mod breaker;
+mod calendar;
 mod client_stream;
 mod config;
 mod connections;
@@ -20,6 +22,7 @@ mod live;
 mod log;
 mod peer;
 mod proxy;
+mod quota;
 mod rate_limit;
 mod reply;
 mod routes;

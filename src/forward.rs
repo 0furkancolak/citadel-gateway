@@ -18,7 +18,7 @@ use crate::breaker::Outcome;
 use crate::headers;
 use crate::limits::Limits;
 use crate::log;
-use crate::peer::Peer;
+use crate::peer::Visitor;
 use crate::reply::{Rejection, ReplyBody};
 use crate::routes::Route;
 use crate::targets::{Target, Targets};
@@ -33,7 +33,7 @@ pub struct Forwarding<'a> {
     pub route: &'a Route,
     pub targets: &'a Targets,
     pub limits: Limits,
-    pub peer: Peer,
+    pub visitor: &'a Visitor,
 }
 
 /// One client request on its way through one or more attempts.
@@ -187,7 +187,7 @@ impl Forwarding<'_> {
         *request.uri_mut() =
             self.route.upstream_uri(&head.uri, target).map_err(|_| Rejection::InvalidPath)?;
         *request.headers_mut() = head.headers.clone();
-        headers::prepare_for_upstream(request.headers_mut(), target.authority(), self.peer)
+        headers::prepare_for_upstream(request.headers_mut(), target.authority(), self.visitor)
             .map_err(|_| Rejection::UpstreamFailed)?;
         self.route.request_headers.apply(request.headers_mut());
         if journey.upgrade.is_some() {

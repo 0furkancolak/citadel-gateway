@@ -1,12 +1,15 @@
 //! Explains config mistakes without quoting the file, because any value may be a misplaced key.
 
 use super::LISTEN_RULE;
+use crate::addresses::NETWORK_RULE;
+use crate::calendar::DATE_RULE;
 use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
 use crate::fixed_reply::REPLY_RULE;
 use crate::header_rules::HEADER_RULE;
 use crate::health::HEALTH_RULE;
 use crate::hosts::HOST_RULE;
 use crate::keys::HASH_RULE;
+use crate::quota::QUOTA_RULE;
 use crate::rate_limit::RATE_RULE;
 use crate::routes::{PREFIX_RULE, RETRY_RULE, TARGET_RULE};
 use crate::targets::{UPSTREAM_ENTRY_RULE, UPSTREAM_RULE, WEIGHT_RULE};
@@ -31,6 +34,9 @@ const RULES: &[&str] = &[
     WEIGHT_RULE,
     HEALTH_RULE,
     RETRY_RULE,
+    NETWORK_RULE,
+    DATE_RULE,
+    QUOTA_RULE,
 ];
 
 const FIELDS: &[&str] = &[
@@ -78,6 +84,14 @@ const FIELDS: &[&str] = &[
     "failures",
     "open_ms",
     "retries",
+    "valid_until",
+    "quota",
+    "per_day",
+    "per_month",
+    "usage_file",
+    "allowed_ips",
+    "denied_ips",
+    "trusted_proxies",
     "request_headers",
     "response_headers",
     "set",
@@ -135,6 +149,7 @@ fn in_plain_words(expected: &str) -> &str {
         "a string" => "text in quotes",
         "a boolean" => "true or false",
         "a sequence" => "a list",
+        "a TOML datetime" => "a date such as 2030-12-31",
         "f64" => "a number",
         "u64" => "a whole number of at least 0",
         "a nonzero u64" => "a whole number of at least 1",

@@ -1,19 +1,28 @@
 //! Header rules for a proxy (RFC 9110, section 7.6.1).
 
 use hyper::header::{
-    CONNECTION, EXPECT, HOST, HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue, PROXY_AUTHENTICATE,
-    PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
+    CONNECTION, EXPECT, FORWARDED, HOST, HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue,
+    PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
 };
 use hyper::http::uri::Authority;
 
 use crate::keys::API_KEY_HEADER;
-use crate::peer::Peer;
+use crate::peer::{ForwardedHeaders, Visitor};
 
 #[cfg(test)]
 mod tests;
 
 pub const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 pub const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
+
+/// Headers in which proxies describe the original request.
+const FORWARDED_FAMILY: [HeaderName; 5] = [
+    FORWARDED,
+    FORWARDED_FOR,
+    FORWARDED_PROTO,
+    HeaderName::from_static("x-forwarded-host"),
+    HeaderName::from_static("x-real-ip"),
+];
 
 const HOP_BY_HOP: [HeaderName; 9] = [
     CONNECTION,
@@ -54,16 +63,21 @@ pub fn named_by_connection(headers: &HeaderMap) -> Vec<HeaderName> {
 pub fn prepare_for_upstream(
     headers: &mut HeaderMap,
     upstream: &Authority,
-    peer: Peer,
+    visitor: &Visitor,
 ) -> Result<(), InvalidHeaderValue> {
     remove_hop_by_hop(headers);
     headers.remove(API_KEY_HEADER);
     // The gateway itself answers `Expect: 100-continue` when it starts reading the body.
     headers.remove(EXPECT);
+    if visitor.forwarded_headers == ForwardedHeaders::Drop {
+        for name in FORWARDED_FAMILY {
+            headers.remove(name);
+        }
+    }
     headers.insert(HOST, HeaderValue::from_str(upstream.as_str())?);
-    headers.append(FORWARDED_FOR, HeaderValue::from_str(&peer.address.to_string())?);
+    headers.append(FORWARDED_FOR, HeaderValue::from_str(&visitor.peer.address.to_string())?);
     // Kept if present: the client may be a proxy that knows how the original request arrived.
-    headers.entry(FORWARDED_PROTO).or_insert(HeaderValue::from_static(peer.protocol.name()));
+    headers.entry(FORWARDED_PROTO).or_insert(HeaderValue::from_static(visitor.peer.protocol.name()));
     Ok(())
 }
 

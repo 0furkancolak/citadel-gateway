@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 
 use super::*;
-use crate::peer::Protocol;
+use crate::peer::{Peer, Protocol};
 
 fn headers(entries: &[(&'static str, &'static str)]) -> HeaderMap {
     let entries =
@@ -46,7 +46,8 @@ fn upstream_request_gets_its_own_host_and_the_peer_address_but_no_key() {
     ]);
     let upstream = Authority::from_static("up:81");
     let peer = Peer { address: Ipv4Addr::LOCALHOST.into(), protocol: Protocol::Https };
-    prepare_for_upstream(&mut headers, &upstream, peer).unwrap();
+    let visitor = Visitor::new(peer, &headers, None);
+    prepare_for_upstream(&mut headers, &upstream, &visitor).unwrap();
 
     assert_eq!(headers["host"], "up:81");
     assert_eq!(headers["x-forwarded-proto"], "https");
@@ -55,4 +56,23 @@ fn upstream_request_gets_its_own_host_and_the_peer_address_but_no_key() {
     assert!(!headers.contains_key("expect"));
     let forwarded: Vec<_> = headers.get_all("x-forwarded-for").iter().collect();
     assert_eq!(forwarded, ["10.0.0.1", "127.0.0.1"]);
+}
+
+#[test]
+fn a_peer_that_is_no_trusted_proxy_cannot_pretend_to_be_one() {
+    let mut headers = headers(&[
+        ("x-forwarded-for", "10.0.0.1"),
+        ("x-forwarded-proto", "https"),
+        ("x-forwarded-host", "admin.example"),
+        ("x-real-ip", "10.0.0.1"),
+        ("forwarded", "for=10.0.0.1"),
+    ]);
+    let peer = Peer { address: Ipv4Addr::LOCALHOST.into(), protocol: Protocol::Http };
+    let visitor = Visitor::new(peer, &headers, Some(&[]));
+    prepare_for_upstream(&mut headers, &Authority::from_static("up:81"), &visitor).unwrap();
+    assert_eq!(headers.get_all("x-forwarded-for").iter().collect::<Vec<_>>(), ["127.0.0.1"]);
+    assert_eq!(headers["x-forwarded-proto"], "http");
+    for name in ["x-forwarded-host", "x-real-ip", "forwarded"] {
+        assert!(!headers.contains_key(name), "{name}");
+    }
 }

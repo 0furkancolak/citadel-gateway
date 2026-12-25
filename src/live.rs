@@ -105,7 +105,9 @@ impl LiveGateway {
             _ => self.active().tls.clone(),
         };
         let watched_config = config.watch_config.then(|| self.config_path.clone());
-        let gateway = Arc::new(self.current().succeeded_by(config)?);
+        let predecessor = self.current();
+        let gateway = Arc::new(predecessor.succeeded_by(config)?);
+        predecessor.save_usage();
         if startup != self.startup {
             log::problem(
                 "`listen` and `max_connections` change only after a restart, and so does using `tls`",

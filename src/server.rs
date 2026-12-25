@@ -34,8 +34,9 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Bounds how long a client may hold a connection without having sent anything useful.
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often watched files are looked at. A change takes effect at the second look.
-const FILE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// How often watched files are looked at and used quotas are saved. A changed file takes effect at
+/// the second look.
+const FILE_WORK_INTERVAL: Duration = Duration::from_secs(1);
 
 pub fn run(config_path: &Path) -> Result<(), String> {
     let config = config::load(config_path)?;
@@ -55,8 +56,8 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
         listen(address, protocol).await.map_err(|error| format!("cannot listen on {address}: {error}"))?;
 
     let slots = Arc::new(Semaphore::new(max_connections as usize));
-    let mut file_check = interval(FILE_CHECK_INTERVAL);
-    file_check.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut file_work = interval(FILE_WORK_INTERVAL);
+    file_work.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let connections = Connections::new();
     loop {
         tokio::select! {
@@ -65,7 +66,7 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
                 let peer = Peer { address: peer.ip(), protocol };
                 spawn_connection(stream, peer, &gateway, connections.open());
             }
-            _ = file_check.tick() => gateway.check_files(),
+            _ = file_work.tick() => do_file_work(&gateway),
             demand = signals.next() => match demand {
                 Demand::ReloadConfig => gateway.reload(),
                 Demand::Stop => break,
@@ -74,7 +75,14 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
     }
     drop(listener);
     drain(connections, gateway.current().shutdown_timeout, signals).await;
+    gateway.current().save_usage();
     Ok(())
+}
+
+fn do_file_work(gateway: &LiveGateway) {
+    gateway.check_files();
+    let gateway = gateway.current();
+    tokio::task::spawn_blocking(move || gateway.save_usage());
 }
 
 async fn listen(address: SocketAddr, protocol: Protocol) -> io::Result<TcpListener> {

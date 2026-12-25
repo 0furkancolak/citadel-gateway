@@ -11,6 +11,8 @@ fn key_config(name: &str, key: &str) -> KeyConfig {
         sha256: KeyHash::of(key.as_bytes()),
         rate_limit: None,
         allowed_prefixes: None,
+        valid_until: None,
+        quota: None,
     }
 }
 
