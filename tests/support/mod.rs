@@ -149,7 +149,7 @@ impl Gateway {
     pub fn reload_with(&self, toml: &str, outcome: &str) {
         let count = || self.output().matches(outcome).count();
         let before = count();
-        fs::write(&self.config.0, toml).unwrap();
+        self.rewrite_config(toml);
         self.signal("-HUP");
         wait_until(outcome, || count() > before);
     }
@@ -175,6 +175,11 @@ impl Gateway {
         let mut stream = self.connect();
         stream.write_all(request.as_bytes()).unwrap();
         Reply::read_from(stream)
+    }
+
+    /// Replaces the config file without telling the gateway.
+    pub fn rewrite_config(&self, toml: &str) {
+        fs::write(&self.config.0, toml).unwrap();
     }
 
     pub fn get(&self, path: &str, key: &str) -> Reply {
@@ -208,7 +213,8 @@ fn wait_for_address(process: &mut Child, output: &Mutex<String>) -> SocketAddr {
             .lock()
             .unwrap()
             .lines()
-            .find_map(|line| line.strip_prefix("listening on http://"))
+            .find_map(|line| line.strip_prefix("listening on "))
+            .and_then(|url| url.split_once("://").map(|(_, address)| address))
             .and_then(|text| text.parse().ok());
         let exited = process.try_wait().unwrap();
         assert!(address.is_some() || exited.is_none(), "the gateway did not start");
@@ -232,7 +238,7 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub fn read_from(mut stream: TcpStream) -> Self {
+    pub fn read_from(mut stream: impl Read) -> Self {
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).unwrap();
         let text = String::from_utf8(bytes).unwrap();

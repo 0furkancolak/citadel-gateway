@@ -11,28 +11,32 @@ use serde::Deserialize;
 #[cfg(test)]
 mod tests;
 
-pub const UPSTREAM_RULE: &str =
-    "upstream must look like `http://host:port`, with a port from 1 to 65535 and no path or credentials";
+pub const UPSTREAM_RULE: &str = "upstream must look like `http://host:port` or `https://host:port`, with a port from 1 to 65535 and no path or credentials";
 
 /// How long an unreachable target is left out before it gets another chance.
 const EXCLUSION: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "String")]
-pub struct Upstream(Authority);
+pub struct Upstream {
+    scheme: Scheme,
+    authority: Authority,
+}
 
 impl TryFrom<String> for Upstream {
     type Error = &'static str;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse::<Uri>()
-            .ok()
-            .filter(|uri| uri.scheme() == Some(&Scheme::HTTP))
-            .filter(|uri| uri.path() == "/" && uri.query().is_none())
-            .and_then(|uri| uri.authority().cloned())
-            .filter(is_usable_authority)
-            .map(Self)
-            .ok_or(UPSTREAM_RULE)
+        text.parse::<Uri>().ok().and_then(Self::from_uri).ok_or(UPSTREAM_RULE)
+    }
+}
+
+impl Upstream {
+    fn from_uri(uri: Uri) -> Option<Self> {
+        let is_plain = uri.path() == "/" && uri.query().is_none();
+        let scheme = uri.scheme().filter(|scheme| [Scheme::HTTP, Scheme::HTTPS].contains(scheme))?;
+        let authority = uri.authority().filter(|authority| is_usable_authority(authority))?;
+        is_plain.then(|| Self { scheme: scheme.clone(), authority: authority.clone() })
     }
 }
 
@@ -62,8 +66,12 @@ impl Target {
         Self { upstream, excluded_until: Mutex::default() }
     }
 
+    pub fn scheme(&self) -> &Scheme {
+        &self.upstream.scheme
+    }
+
     pub fn authority(&self) -> &Authority {
-        &self.upstream.0
+        &self.upstream.authority
     }
 
     pub fn exclude(&self, now: Instant) {
@@ -89,6 +97,10 @@ impl Targets {
     pub fn new(upstreams: Vec<Upstream>) -> Self {
         let targets = upstreams.into_iter().map(Target::new).collect();
         Self { targets, turn: AtomicUsize::new(0) }
+    }
+
+    pub fn use_https(&self) -> bool {
+        self.targets.iter().any(|target| *target.scheme() == Scheme::HTTPS)
     }
 
     /// Every target once, starting with the one whose turn it is. Excluded targets come last:

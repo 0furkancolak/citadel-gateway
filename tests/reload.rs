@@ -102,3 +102,15 @@ fn settings_that_need_a_restart_are_reported() {
     gateway.wait_for_output("`listen` and `max_connections` change only after a restart");
     assert_eq!(gateway.get("/up", KEY).status, 200);
 }
+
+#[test]
+fn a_watched_config_is_reread_when_its_file_changes() {
+    let config = "watch_config = true\n".to_owned() + &Settings::default().to_toml(echo_upstream());
+    let gateway = Gateway::start_with(&config);
+    gateway.rewrite_config(&config.replace("\"/up\"", "\"/new\""));
+    gateway.wait_for_output(RELOADED);
+    assert_eq!(gateway.get("/new", KEY).status, 200);
+    gateway.rewrite_config("broken");
+    gateway.wait_for_output(REFUSED);
+    assert_eq!(gateway.get("/new", KEY).status, 200);
+}

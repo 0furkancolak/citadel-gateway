@@ -5,69 +5,35 @@ use std::fs;
 use std::hash::Hash;
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::{Deserialize, Deserializer, Error};
 
-use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
-use crate::keys::{HASH_RULE, KeyHash};
-use crate::rate_limit::{RATE_RULE, RateLimit};
-use crate::routes::{PREFIX_RULE, PathPrefix, Route, TARGET_RULE};
-use crate::targets::UPSTREAM_RULE;
+use crate::keys::KeyHash;
+use crate::peer::Protocol;
+use crate::rate_limit::RateLimit;
+use crate::routes::{PathPrefix, Route};
+use crate::tls::TlsFiles;
 
+mod errors;
 #[cfg(test)]
 mod tests;
 
 const LISTEN_RULE: &str = "listen must be an IP address and port, such as 127.0.0.1:8080";
-
-/// Top-level sections without a default. A missing one has no line to point at.
-const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
-
-/// Our own explanations, which never quote the file.
-const RULES: [&str; 8] = [
-    LISTEN_RULE,
-    HASH_RULE,
-    RATE_RULE,
-    PREFIX_RULE,
-    UPSTREAM_RULE,
-    TARGET_RULE,
-    ORIGIN_RULE,
-    CREDENTIALS_RULE,
-];
-
-const FIELDS: [&str; 24] = [
-    "listen",
-    "max_connections",
-    "max_body_bytes",
-    "upstream_timeout_ms",
-    "stream_idle_timeout_ms",
-    "shutdown_timeout_ms",
-    "rate_limit",
-    "requests_per_second",
-    "burst",
-    "keys",
-    "name",
-    "sha256",
-    "routes",
-    "prefix",
-    "upstream",
-    "upstreams",
-    "strip_prefix",
-    "allowed_prefixes",
-    "failed_key_limit",
-    "health_check",
-    "cors",
-    "allowed_origins",
-    "allow_credentials",
-    "websocket",
-];
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default = "default_listen", deserialize_with = "listen_address")]
     pub listen: SocketAddr,
+    /// Serves HTTPS instead of HTTP.
+    pub tls: Option<TlsFiles>,
+    /// Further root certificates to trust when an upstream uses HTTPS.
+    pub upstream_ca: Option<PathBuf>,
+    /// Rereads the config whenever its file changes, as if SIGHUP had been sent.
+    #[serde(default)]
+    pub watch_config: bool,
     #[serde(default = "default_max_connections")]
     max_connections: NonZeroU32,
     #[serde(default = "default_max_body_bytes")]
@@ -105,6 +71,10 @@ impl Config {
         self.max_connections.get()
     }
 
+    pub fn protocol(&self) -> Protocol {
+        if self.tls.is_some() { Protocol::Https } else { Protocol::Http }
+    }
+
     /// Longest wait from forwarding a request until the upstream sends response headers.
     pub fn upstream_timeout(&self) -> Duration {
         Duration::from_millis(self.upstream_timeout_ms.get())
@@ -124,6 +94,14 @@ impl Config {
     /// Longest wait for running requests after a termination signal.
     pub fn shutdown_timeout(&self) -> Duration {
         Duration::from_millis(self.shutdown_timeout_ms.get())
+    }
+
+    /// Files named in the config are found next to it, wherever the gateway is started.
+    fn resolve_paths(&mut self, config_directory: &Path) {
+        let tls_files = self.tls.iter_mut().flat_map(TlsFiles::paths_mut);
+        for path in tls_files.chain(&mut self.upstream_ca) {
+            *path = config_directory.join(&*path);
+        }
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -148,73 +126,16 @@ impl Config {
 pub fn load(path: &Path) -> Result<Config, String> {
     let text =
         fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    parse(&text).map_err(|message| format!("invalid config {}: {message}", path.display()))
-}
-
-fn parse(text: &str) -> Result<Config, String> {
-    let config: Config = toml::from_str(text).map_err(|error| describe(&error, text))?;
-    config.validate()?;
+    let mut config =
+        parse(&text).map_err(|message| format!("invalid config {}: {message}", path.display()))?;
+    config.resolve_paths(path.parent().unwrap_or(Path::new("")));
     Ok(config)
 }
 
-/// TOML errors quote values and unknown names, and either may be a key pasted by mistake.
-/// Only the line number, known field names and our own rules are safe to show.
-fn describe(error: &toml::de::Error, text: &str) -> String {
-    let problem = safe_problem(error.message());
-    if is_missing_section(error.message()) {
-        return problem;
-    }
-    let Some(start) = error.span().map(|span| span.start) else {
-        return problem;
-    };
-    let line_number = text.bytes().take(start).filter(|byte| *byte == b'\n').count() + 1;
-    match known_field_on(text.lines().nth(line_number - 1).unwrap_or_default()) {
-        Some(field @ ("keys" | "routes")) if problem.ends_with(" a list") => {
-            format!("line {line_number}, `{field}`: {problem} of `[[...]]` sections")
-        }
-        Some(field) => format!("line {line_number}, `{field}`: {problem}"),
-        None => format!("line {line_number}: {problem}"),
-    }
-}
-
-fn is_missing_section(message: &str) -> bool {
-    REQUIRED_SECTIONS.iter().any(|section| message == format!("missing field `{section}`"))
-}
-
-fn known_field_on(line: &str) -> Option<&'static str> {
-    let (name, _) = line.split_once('=')?;
-    FIELDS.into_iter().find(|field| *field == name.trim())
-}
-
-fn safe_problem(message: &str) -> String {
-    let names_a_known_field = message.starts_with("missing field `");
-    if names_a_known_field || RULES.contains(&message) {
-        return message.to_owned();
-    }
-    let kind = ["unknown field", "invalid type", "invalid value", "invalid length"]
-        .into_iter()
-        .find(|kind| message.starts_with(kind));
-    // The expectation comes last and from our own types; everything before it may be quoted.
-    match (kind, message.rsplit_once(", expected ")) {
-        (Some(kind), Some((_, expected))) => format!("{kind}, expected {}", in_plain_words(expected)),
-        (Some(kind), None) => kind.to_owned(),
-        (None, _) => "invalid syntax or value".to_owned(),
-    }
-}
-
-/// Serde describes expectations with Rust type names, which mean little to the config's author.
-fn in_plain_words(expected: &str) -> &str {
-    match expected {
-        "a string" => "text in quotes",
-        "a boolean" => "true or false",
-        "a sequence" => "a list",
-        "f64" => "a number",
-        "u64" => "a whole number of at least 0",
-        "a nonzero u64" => "a whole number of at least 1",
-        "a nonzero u32" => "a whole number from 1 to 4294967295",
-        _ if expected.starts_with("struct ") => "a section with named fields",
-        known_field_names => known_field_names,
-    }
+fn parse(text: &str) -> Result<Config, String> {
+    let config: Config = toml::from_str(text).map_err(|error| errors::describe(&error, text))?;
+    config.validate()?;
+    Ok(config)
 }
 
 fn is_printable_name(name: &str) -> bool {

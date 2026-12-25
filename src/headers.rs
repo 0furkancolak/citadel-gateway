@@ -1,7 +1,5 @@
 //! Header rules for a proxy (RFC 9110, section 7.6.1).
 
-use std::net::IpAddr;
-
 use hyper::header::{
     CONNECTION, EXPECT, HOST, HeaderMap, HeaderName, HeaderValue, InvalidHeaderValue, PROXY_AUTHENTICATE,
     PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
@@ -9,10 +7,12 @@ use hyper::header::{
 use hyper::http::uri::Authority;
 
 use crate::keys::API_KEY_HEADER;
+use crate::peer::Peer;
 
 #[cfg(test)]
 mod tests;
 
+const FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 const FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
 const HOP_BY_HOP: [HeaderName; 9] = [
@@ -50,14 +50,16 @@ pub fn named_by_connection(headers: &HeaderMap) -> Vec<HeaderName> {
 pub fn prepare_for_upstream(
     headers: &mut HeaderMap,
     upstream: &Authority,
-    peer: IpAddr,
+    peer: Peer,
 ) -> Result<(), InvalidHeaderValue> {
     remove_hop_by_hop(headers);
     headers.remove(API_KEY_HEADER);
     // The gateway itself answers `Expect: 100-continue` when it starts reading the body.
     headers.remove(EXPECT);
     headers.insert(HOST, HeaderValue::from_str(upstream.as_str())?);
-    headers.append(FORWARDED_FOR, HeaderValue::from_str(&peer.to_string())?);
+    headers.append(FORWARDED_FOR, HeaderValue::from_str(&peer.address.to_string())?);
+    // Kept if present: the client may be a proxy that knows how the original request arrived.
+    headers.entry(FORWARDED_PROTO).or_insert(HeaderValue::from_static(peer.protocol.name()));
     Ok(())
 }
 

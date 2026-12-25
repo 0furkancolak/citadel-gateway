@@ -1,4 +1,7 @@
 use super::*;
+use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
+use crate::routes::TARGET_RULE;
+use crate::targets::UPSTREAM_RULE;
 
 const HASH: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
@@ -67,7 +70,7 @@ fn unusable_rate_limits_are_rejected() {
 #[test]
 fn unusable_upstreams_are_rejected() {
     for upstream in [
-        "https://127.0.0.1:9001",
+        "ftp://127.0.0.1:9001",
         "127.0.0.1:9001",
         "http://127.0.0.1:9001/base",
         "http://127.0.0.1:9001/?q=1",

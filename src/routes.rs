@@ -4,7 +4,7 @@ use std::fmt;
 
 use hyper::Uri;
 use hyper::header::HeaderValue;
-use hyper::http::uri::{PathAndQuery, Scheme};
+use hyper::http::uri::PathAndQuery;
 use serde::Deserialize;
 
 use crate::cors::CorsPolicy;
@@ -138,7 +138,7 @@ impl Route {
             None => path.to_owned(),
         };
         Uri::builder()
-            .scheme(Scheme::HTTP)
+            .scheme(target.scheme().clone())
             .authority(target.authority().clone())
             .path_and_query(path_and_query)
             .build()

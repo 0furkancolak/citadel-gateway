@@ -2,7 +2,6 @@
 
 use std::error::Error;
 use std::io;
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,9 +11,7 @@ use hyper::header::{HeaderMap, LOCATION, ORIGIN};
 use hyper::http::request::Parts;
 use hyper::upgrade::OnUpgrade;
 use hyper::{Method, Request, Response, StatusCode, Version};
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::client::legacy::{Client as HttpClient, Error as ForwardError};
-use hyper_util::rt::{TokioExecutor, TokioTimer};
+use hyper_util::client::legacy::Error as ForwardError;
 use tokio::time::timeout_at;
 
 use crate::body::{DownloadBody, Upload, UploadBody, UploadStatus};
@@ -23,13 +20,14 @@ use crate::failed_keys::FailedKeys;
 use crate::headers;
 use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::log;
+use crate::peer::Peer;
 use crate::reply::{self, Rejection, ReplyBody};
 use crate::routes::{self, Route};
 use crate::targets::Target;
+use crate::upstream_client::{self, UpstreamClient};
 use crate::websocket;
 
 const HEALTH_PATH: &str = "/healthz";
-const MAX_CONNECT_TIME: Duration = Duration::from_secs(3);
 
 pub struct Gateway {
     pub client_stall_limit: Duration,
@@ -41,20 +39,15 @@ pub struct Gateway {
     max_body_bytes: u64,
     upstream_timeout: Duration,
     stream_idle_timeout: Duration,
-    http: HttpClient<HttpConnector, UploadBody>,
-}
-
-fn http_client(upstream_timeout: Duration) -> HttpClient<HttpConnector, UploadBody> {
-    let mut connector = HttpConnector::new();
-    // Leaves time for another target when one does not even refuse the connection.
-    connector.set_connect_timeout(Some(MAX_CONNECT_TIME.min(upstream_timeout / 2)));
-    HttpClient::builder(TokioExecutor::new()).pool_timer(TokioTimer::new()).build(connector)
+    http: UpstreamClient,
 }
 
 impl Gateway {
-    pub fn new(config: Config) -> Self {
-        Self {
-            http: http_client(config.upstream_timeout()),
+    pub fn new(config: Config) -> Result<Self, String> {
+        let http =
+            upstream_client::build(&config.routes, config.upstream_ca.as_deref(), config.upstream_timeout())?;
+        Ok(Self {
+            http,
             client_stall_limit: config.client_stall_limit(),
             shutdown_timeout: config.shutdown_timeout(),
             max_body_bytes: config.max_body_bytes,
@@ -64,21 +57,21 @@ impl Gateway {
             failed_keys: config.failed_key_limit.map(|limit| Arc::new(FailedKeys::new(limit))),
             health_check: config.health_check,
             routes: config.routes,
-        }
+        })
     }
 
     /// A gateway for a changed config that remembers who used how much of which limit.
-    pub fn succeeded_by(&self, mut config: Config) -> Self {
+    pub fn succeeded_by(&self, mut config: Config) -> Result<Self, String> {
         let keys = self.keys.succeeded_by(std::mem::take(&mut config.keys), config.rate_limit);
-        let mut successor = Self { keys, ..Self::new(config) };
+        let mut successor = Self { keys, ..Self::new(config)? };
         if let (Some(old), Some(new)) = (&self.failed_keys, &mut successor.failed_keys) {
             old.change_limit(new.limit(), Instant::now());
             *new = old.clone();
         }
-        successor
+        Ok(successor)
     }
 
-    pub async fn handle(&self, request: Request<Incoming>, peer: IpAddr) -> Response<ReplyBody> {
+    pub async fn handle(&self, request: Request<Incoming>, peer: Peer) -> Response<ReplyBody> {
         let started = Instant::now();
         let method = request.method().clone();
         let uri = request.uri().clone();
@@ -107,17 +100,19 @@ impl Gateway {
         response
     }
 
-    fn identify(&self, headers: &HeaderMap, peer: IpAddr) -> Result<&Client, Rejection> {
+    fn identify(&self, headers: &HeaderMap, peer: Peer) -> Result<&Client, Rejection> {
         if !headers.contains_key(API_KEY_HEADER) {
             return Err(Rejection::Unauthorized);
         }
         let now = Instant::now();
         if let Some(failed_keys) = &self.failed_keys {
-            failed_keys.check(peer, now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
+            failed_keys
+                .check(peer.address, now)
+                .map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         }
         self.keys.identify(headers).ok_or_else(|| {
             if let Some(failed_keys) = &self.failed_keys {
-                failed_keys.record(peer, now);
+                failed_keys.record(peer.address, now);
             }
             Rejection::Unauthorized
         })
@@ -135,7 +130,7 @@ impl Gateway {
         &self,
         request: Request<Incoming>,
         caller: Result<&Client, Rejection>,
-        peer: IpAddr,
+        peer: Peer,
     ) -> Result<Response<ReplyBody>, Rejection> {
         if self.is_health_check(&request) {
             return Ok(reply::healthy());
@@ -163,7 +158,7 @@ impl Gateway {
         &self,
         mut request: Request<Incoming>,
         route: &Route,
-        peer: IpAddr,
+        peer: Peer,
     ) -> Result<Response<ReplyBody>, Rejection> {
         let upgrade = if route.websocket { websocket::requested_upgrade(&mut request) } else { None };
         let (head, body) = request.into_parts();
@@ -226,7 +221,7 @@ fn upstream_request(
     body: UploadBody,
     route: &Route,
     target: &Target,
-    peer: IpAddr,
+    peer: Peer,
 ) -> Result<Request<UploadBody>, Rejection> {
     let mut request = Request::new(body);
     *request.method_mut() = head.method.clone();
