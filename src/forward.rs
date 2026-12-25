@@ -84,9 +84,8 @@ fn is_failure(status: StatusCode) -> bool {
 }
 
 impl Forwarding<'_> {
-    pub async fn run(&self, mut request: Request<Incoming>) -> Result<Response<ReplyBody>, Rejection> {
-        let upgrade = if self.route.websocket { websocket::requested_upgrade(&mut request) } else { None };
-        let (head, body) = request.into_parts();
+    pub async fn run(&self, mut head: Parts, body: Incoming) -> Result<Response<ReplyBody>, Rejection> {
+        let upgrade = if self.route.websocket { websocket::requested_upgrade(&mut head) } else { None };
         let upload = Upload::new(body, self.limits.max_body_bytes);
         let deadline = tokio::time::Instant::now() + self.limits.upstream_timeout;
         let journey = Journey { head, upgrade, upload, deadline };

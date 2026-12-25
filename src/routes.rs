@@ -51,6 +51,8 @@ pub struct Route {
     pub bucket: Option<Arc<TokenBucket>>,
     /// How often a safe request may be repeated after its target failed to answer it.
     pub retries: u32,
+    /// Keeps responses for as long as the upstream allows.
+    pub cache: bool,
     pub limits: LimitOverrides,
     pub request_headers: HeaderRules,
     pub response_headers: HeaderRules,
@@ -83,6 +85,8 @@ struct RouteConfig {
     circuit_breaker: Option<CircuitBreaker>,
     #[serde(default)]
     retries: u32,
+    #[serde(default)]
+    cache: bool,
     rate_limit: Option<RateLimit>,
     max_body_bytes: Option<u64>,
     upstream_timeout_ms: Option<NonZeroU64>,
@@ -125,6 +129,7 @@ impl TryFrom<RouteConfig> for Route {
             websocket: config.websocket,
             bucket: config.rate_limit.map(|limit| Arc::new(TokenBucket::new(limit))),
             retries: config.retries,
+            cache: config.cache,
             limits: LimitOverrides {
                 max_body_bytes: config.max_body_bytes,
                 upstream_timeout_ms: config.upstream_timeout_ms,
@@ -190,7 +195,7 @@ fn split_after_segments(path: &str, count: usize) -> (&str, &str) {
 /// Gives equivalent spellings one form (RFC 3986, section 6.2.2): unreserved characters are
 /// decoded, all other escapes and non-ASCII bytes are written as upper case escapes. An escaped
 /// slash stays escaped, so it never separates segments.
-fn normalized(path: &str) -> String {
+pub fn normalized(path: &str) -> String {
     let mut output = String::with_capacity(path.len());
     let mut rest = path.as_bytes();
     while let Some((&first, after_first)) = rest.split_first() {

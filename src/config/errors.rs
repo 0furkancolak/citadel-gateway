@@ -98,6 +98,8 @@ const FIELDS: &[&str] = &[
     "trusted_proxies",
     "access_log",
     "metrics_listen",
+    "cache",
+    "cache_max_bytes",
     "request_headers",
     "response_headers",
     "set",

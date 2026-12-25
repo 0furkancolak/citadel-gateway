@@ -3,6 +3,7 @@
 mod addresses;
 mod body;
 mod breaker;
+mod cache;
 mod calendar;
 mod client_stream;
 mod config;

@@ -44,6 +44,9 @@ pub struct Config {
     max_connections: NonZeroU32,
     #[serde(default = "default_max_body_bytes")]
     max_body_bytes: u64,
+    /// Shared by all routes that use the cache.
+    #[serde(default = "default_cache_max_bytes")]
+    pub cache_max_bytes: u64,
     #[serde(default = "default_upstream_timeout_ms")]
     upstream_timeout_ms: NonZeroU64,
     #[serde(default = "default_stream_idle_timeout_ms")]
@@ -200,6 +203,10 @@ const fn default_max_connections() -> NonZeroU32 {
 
 const fn default_max_body_bytes() -> u64 {
     1024 * 1024
+}
+
+const fn default_cache_max_bytes() -> u64 {
+    16 * 1024 * 1024
 }
 
 const fn default_upstream_timeout_ms() -> NonZeroU64 {

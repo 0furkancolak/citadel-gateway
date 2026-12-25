@@ -40,6 +40,11 @@ pub fn is_hop_by_hop(name: &HeaderName) -> bool {
     HOP_BY_HOP.contains(name)
 }
 
+/// Whether proxies use the header to describe the original request.
+pub fn is_forwarded_header(name: &HeaderName) -> bool {
+    FORWARDED_FAMILY.contains(name)
+}
+
 /// Removes headers that describe a single connection, including those `Connection` names.
 pub fn remove_hop_by_hop(headers: &mut HeaderMap) {
     for name in named_by_connection(headers) {

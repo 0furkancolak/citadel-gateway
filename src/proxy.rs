@@ -9,6 +9,7 @@ use hyper::header::{HeaderMap, ORIGIN};
 use hyper::{Method, Request, Response};
 
 use crate::addresses::{AddressRules, Network};
+use crate::cache::{CacheSlot, ResponseCache};
 use crate::config::Config;
 use crate::failed_keys::FailedKeys;
 use crate::forward::Forwarding;
@@ -37,6 +38,7 @@ pub struct Gateway {
     trusted_proxies: Option<Vec<Network>>,
     access_log: AccessLogFormat,
     metrics: Arc<Metrics>,
+    cache: Arc<ResponseCache>,
     health_check: bool,
     routes: Vec<Route>,
     limits: Limits,
@@ -73,6 +75,7 @@ impl Gateway {
             trusted_proxies: config.trusted_proxies,
             access_log: config.access_log,
             metrics: Arc::default(),
+            cache: Arc::new(ResponseCache::new(config.cache_max_bytes)),
             health_check: config.health_check,
             routes: config.routes,
             health_checks: HealthChecks::default(),
@@ -240,7 +243,7 @@ impl Gateway {
             bucket.take(now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         }
         self.count_against_quota(client)?;
-        self.serve(request, route, visitor).await
+        self.serve(request, route, client, visitor).await
     }
 
     fn count_against_quota(&self, client: &Client) -> Result<(), Rejection> {
@@ -256,6 +259,7 @@ impl Gateway {
         &self,
         request: Request<Incoming>,
         route: &Route,
+        client: &Client,
         visitor: &Visitor,
     ) -> Result<Response<ReplyBody>, Rejection> {
         if route.maintenance {
@@ -265,14 +269,46 @@ impl Gateway {
         if request.body().size_hint().lower() > limits.max_body_bytes {
             return Err(Rejection::BodyTooLarge);
         }
-        let mut response = match &route.destination {
-            Destination::Reply(reply) => reply.to_response(),
-            Destination::Upstream(targets) => {
-                Forwarding { http: &self.http, route, targets, limits, visitor }.run(request).await?
+        match &route.destination {
+            Destination::Reply(reply) => {
+                let mut response = reply.to_response();
+                route.response_headers.apply(response.headers_mut());
+                Ok(response)
             }
-        };
+            Destination::Upstream(targets) => {
+                let forwarding = Forwarding { http: &self.http, route, targets, limits, visitor };
+                self.fetch(request, client, &forwarding).await
+            }
+        }
+    }
+
+    /// Gets the answer from the cache or from the upstream.
+    async fn fetch(
+        &self,
+        request: Request<Incoming>,
+        client: &Client,
+        forwarding: &Forwarding<'_>,
+    ) -> Result<Response<ReplyBody>, Rejection> {
+        let route = forwarding.route;
+        let route_name = route.name().to_string();
+        let has_body = !request.body().is_end_stream();
+        let (head, body) = request.into_parts();
+        let slot =
+            if route.cache && !has_body { self.cache.slot(&client.name, &route_name, &head) } else { None };
+        if let Some(response) = slot.as_ref().and_then(CacheSlot::stored_response) {
+            return Ok(response);
+        }
+        let changes_something = !head.method.is_safe();
+        let path = head.uri.path().to_owned();
+        let mut response = forwarding.run(head, body).await?;
         route.response_headers.apply(response.headers_mut());
-        Ok(response)
+        if route.cache && changes_something {
+            self.cache.invalidate(&route_name, &path);
+        }
+        Ok(match slot {
+            Some(slot) => slot.keep(response),
+            None => response,
+        })
     }
 
     fn route_for(&self, request: &Request<Incoming>) -> Result<&Route, Rejection> {

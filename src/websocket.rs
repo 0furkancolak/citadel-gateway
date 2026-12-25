@@ -2,8 +2,9 @@
 
 use http_body_util::{BodyExt, Empty};
 use hyper::header::{CONNECTION, CONTENT_LENGTH, HeaderMap, HeaderValue, UPGRADE};
+use hyper::http::request::Parts;
 use hyper::upgrade::{OnUpgrade, Upgraded};
-use hyper::{Method, Request, Response, StatusCode, Version};
+use hyper::{Method, Response, StatusCode, Version};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncWriteExt, copy, split};
 
@@ -13,11 +14,11 @@ use crate::reply::ReplyBody;
 const PROTOCOL: &str = "websocket";
 
 /// Returns the client's side of the future tunnel if the request asks for one.
-pub fn requested_upgrade<B>(request: &mut Request<B>) -> Option<OnUpgrade> {
-    let asks_for_websocket = request.method() == Method::GET
-        && request.version() == Version::HTTP_11
-        && names_websocket(request.headers());
-    asks_for_websocket.then(|| hyper::upgrade::on(request))
+pub fn requested_upgrade(request: &mut Parts) -> Option<OnUpgrade> {
+    let asks_for_websocket = request.method == Method::GET
+        && request.version == Version::HTTP_11
+        && names_websocket(&request.headers);
+    asks_for_websocket.then(|| request.extensions.remove::<OnUpgrade>()).flatten()
 }
 
 fn names_websocket(headers: &HeaderMap) -> bool {
