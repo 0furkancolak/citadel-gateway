@@ -4,11 +4,12 @@ use super::LISTEN_RULE;
 use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
 use crate::fixed_reply::REPLY_RULE;
 use crate::header_rules::HEADER_RULE;
+use crate::health::HEALTH_RULE;
 use crate::hosts::HOST_RULE;
 use crate::keys::HASH_RULE;
 use crate::rate_limit::RATE_RULE;
-use crate::routes::{PREFIX_RULE, TARGET_RULE};
-use crate::targets::UPSTREAM_RULE;
+use crate::routes::{PREFIX_RULE, RETRY_RULE, TARGET_RULE};
+use crate::targets::{UPSTREAM_ENTRY_RULE, UPSTREAM_RULE, WEIGHT_RULE};
 
 /// Top-level sections without a default. A missing one has no line to point at.
 const REQUIRED_SECTIONS: [&str; 3] = ["rate_limit", "keys", "routes"];
@@ -26,6 +27,10 @@ const RULES: &[&str] = &[
     HOST_RULE,
     HEADER_RULE,
     REPLY_RULE,
+    UPSTREAM_ENTRY_RULE,
+    WEIGHT_RULE,
+    HEALTH_RULE,
+    RETRY_RULE,
 ];
 
 const FIELDS: &[&str] = &[
@@ -64,6 +69,15 @@ const FIELDS: &[&str] = &[
     "body",
     "content_type",
     "maintenance",
+    "url",
+    "weight",
+    "health_path",
+    "health_interval_ms",
+    "health_threshold",
+    "circuit_breaker",
+    "failures",
+    "open_ms",
+    "retries",
     "request_headers",
     "response_headers",
     "set",

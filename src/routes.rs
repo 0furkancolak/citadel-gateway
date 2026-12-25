@@ -1,7 +1,7 @@
 //! Routing by host and path prefix.
 
 use std::fmt;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -10,13 +10,15 @@ use hyper::header::HeaderValue;
 use hyper::http::uri::PathAndQuery;
 use serde::Deserialize;
 
+use crate::breaker::CircuitBreaker;
 use crate::cors::CorsPolicy;
 use crate::fixed_reply::FixedReply;
 use crate::header_rules::HeaderRules;
+use crate::health::HealthCheck;
 use crate::hosts::HostName;
 use crate::limits::LimitOverrides;
 use crate::rate_limit::{RateLimit, TokenBucket};
-use crate::targets::{Target, Targets, Upstream};
+use crate::targets::{FailurePolicy, Target, Targets, Upstream};
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +27,9 @@ pub const PREFIX_RULE: &str = "prefix must be a plain path that starts with `/`"
 pub const TARGET_RULE: &str =
     "a route needs exactly one of `upstream`, a non-empty `upstreams` list and `respond`";
 
+pub const RETRY_RULE: &str = "retries must be a whole number from 0 to 5";
+
+const MAX_RETRIES: u32 = 5;
 /// The length of an escape such as `%2F`.
 const ESCAPE_LENGTH: usize = 3;
 
@@ -44,6 +49,8 @@ pub struct Route {
     pub websocket: bool,
     /// Shared by everyone who uses the route.
     pub bucket: Option<Arc<TokenBucket>>,
+    /// How often a safe request may be repeated after its target failed to answer it.
+    pub retries: u32,
     pub limits: LimitOverrides,
     pub request_headers: HeaderRules,
     pub response_headers: HeaderRules,
@@ -70,6 +77,12 @@ struct RouteConfig {
     cors: Option<CorsPolicy>,
     #[serde(default)]
     websocket: bool,
+    health_path: Option<String>,
+    health_interval_ms: Option<NonZeroU64>,
+    health_threshold: Option<NonZeroU32>,
+    circuit_breaker: Option<CircuitBreaker>,
+    #[serde(default)]
+    retries: u32,
     rate_limit: Option<RateLimit>,
     max_body_bytes: Option<u64>,
     upstream_timeout_ms: Option<NonZeroU64>,
@@ -84,14 +97,24 @@ impl TryFrom<RouteConfig> for Route {
     type Error = &'static str;
 
     fn try_from(config: RouteConfig) -> Result<Self, Self::Error> {
-        let destination = match (config.upstream, config.upstreams, config.respond) {
-            (Some(upstream), None, None) => Destination::Upstream(Targets::new(vec![upstream])),
-            (None, Some(upstreams), None) if !upstreams.is_empty() => {
-                Destination::Upstream(Targets::new(upstreams))
-            }
+        let policy = FailurePolicy {
+            health_check: HealthCheck::new(
+                config.health_path,
+                config.health_interval_ms,
+                config.health_threshold,
+            )?,
+            circuit_breaker: config.circuit_breaker,
+        };
+        let upstreams = config.upstreams.filter(|upstreams| !upstreams.is_empty());
+        let destination = match (config.upstream, upstreams, config.respond) {
+            (Some(upstream), None, None) => Destination::Upstream(Targets::new(vec![upstream], policy)),
+            (None, Some(upstreams), None) => Destination::Upstream(Targets::new(upstreams, policy)),
             (None, None, Some(reply)) => Destination::Reply(reply),
             _ => return Err(TARGET_RULE),
         };
+        if config.retries > MAX_RETRIES {
+            return Err(RETRY_RULE);
+        }
         Ok(Self {
             host: config.host,
             prefix: config.prefix,
@@ -101,6 +124,7 @@ impl TryFrom<RouteConfig> for Route {
             cors: config.cors,
             websocket: config.websocket,
             bucket: config.rate_limit.map(|limit| Arc::new(TokenBucket::new(limit))),
+            retries: config.retries,
             limits: LimitOverrides {
                 max_body_bytes: config.max_body_bytes,
                 upstream_timeout_ms: config.upstream_timeout_ms,
@@ -207,11 +231,16 @@ impl Route {
         }
     }
 
-    /// Continues the counting of the route that this one replaces.
-    pub fn keep_rate_limit_state_of(&mut self, old: &Self, now: Instant) {
+    /// Continues with what is known about the route that this one replaces.
+    pub fn keep_state_of(&mut self, old: &Self, now: Instant) {
         if let (Some(old), Some(new)) = (&old.bucket, &mut self.bucket) {
             old.change_limit(new.limit(), now);
             *new = old.clone();
+        }
+        if let (Destination::Upstream(old), Destination::Upstream(new)) =
+            (&old.destination, &mut self.destination)
+        {
+            new.keep_state_of(old);
         }
     }
 

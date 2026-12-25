@@ -18,7 +18,7 @@ pub const HEADER_RULE: &str =
 const MANAGED: [HeaderName; 6] =
     [API_KEY_HEADER, CONTENT_LENGTH, EXPECT, HOST, FORWARDED_FOR, FORWARDED_PROTO];
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(try_from = "HeaderRulesConfig")]
 pub struct HeaderRules {
     remove: Vec<HeaderName>,

@@ -72,7 +72,8 @@ impl LiveGateway {
         let tls = config.tls.take().map(Tls::load).transpose()?;
         let watched_config = config.watch_config.then(|| config_path.clone());
         let watches = Mutex::new(Watches::new(watched_config, tls.as_ref().map(|tls| &tls.files)));
-        let active = RwLock::new(Active { gateway: Arc::new(Gateway::new(config)?), tls });
+        let active =
+            RwLock::new(Active { gateway: Arc::new(Gateway::new(config)?.with_health_checks()), tls });
         Ok(Self { config_path, startup, active, watches })
     }
 

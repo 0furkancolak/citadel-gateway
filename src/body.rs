@@ -29,7 +29,14 @@ pub enum UploadStatus {
 /// the gateway may be offered to another target.
 pub struct Upload {
     max_bytes: u64,
+    content: Content,
     state: SharedUploadState,
+}
+
+#[derive(PartialEq, Eq)]
+enum Content {
+    None,
+    Some,
 }
 
 type SharedUploadState = Arc<Mutex<UploadState>>;
@@ -46,8 +53,13 @@ fn lock(state: &SharedUploadState) -> MutexGuard<'_, UploadState> {
 
 impl Upload {
     pub fn new(body: Incoming, max_bytes: u64) -> Self {
+        let content = if body.is_end_stream() { Content::None } else { Content::Some };
         let state = UploadState { status: UploadStatus::WaitingForUpstream, unread: Some(body) };
-        Self { max_bytes, state: Arc::new(Mutex::new(state)) }
+        Self { max_bytes, content, state: Arc::new(Mutex::new(state)) }
+    }
+
+    pub fn has_content(&self) -> bool {
+        self.content == Content::Some
     }
 
     pub fn status(&self) -> UploadStatus {
@@ -75,7 +87,6 @@ enum Progress {
 /// Request body that fails as soon as it grows beyond the limit. Returns itself to the `Upload`
 /// when it is dropped untouched.
 pub struct UploadBody {
-    /// Empty only while being dropped.
     inner: Option<Incoming>,
     progress: Progress,
     remaining_bytes: u64,
@@ -83,6 +94,17 @@ pub struct UploadBody {
 }
 
 impl UploadBody {
+    /// For requests that the gateway makes itself or repeats without a body.
+    pub fn empty() -> Self {
+        let state = UploadState { status: UploadStatus::WaitingForUpstream, unread: None };
+        Self {
+            inner: None,
+            progress: Progress::Untouched,
+            remaining_bytes: 0,
+            state: Arc::new(Mutex::new(state)),
+        }
+    }
+
     fn set_status(&self, status: UploadStatus) {
         lock(&self.state).status = status;
     }

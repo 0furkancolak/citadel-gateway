@@ -25,6 +25,7 @@ pub enum Rejection {
     UpstreamFailed,
     UpstreamTimedOut,
     Maintenance,
+    CircuitOpen { retry_after: Duration },
 }
 
 impl Rejection {
@@ -39,7 +40,7 @@ impl Rejection {
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::UpstreamFailed => StatusCode::BAD_GATEWAY,
             Self::UpstreamTimedOut => StatusCode::GATEWAY_TIMEOUT,
-            Self::Maintenance => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Maintenance | Self::CircuitOpen { .. } => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -56,6 +57,9 @@ impl Rejection {
             Self::UpstreamFailed => r#"{"error":"upstream is unreachable or misbehaving"}"#,
             Self::UpstreamTimedOut => r#"{"error":"upstream did not answer in time"}"#,
             Self::Maintenance => r#"{"error":"this path is under maintenance"}"#,
+            Self::CircuitOpen { .. } => {
+                r#"{"error":"upstream keeps failing and is left alone for a moment"}"#
+            }
         }
     }
 
@@ -67,7 +71,7 @@ impl Rejection {
             Self::Unauthorized => {
                 headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("ApiKey"));
             }
-            Self::RateLimited { retry_after } => {
+            Self::RateLimited { retry_after } | Self::CircuitOpen { retry_after } => {
                 headers.insert(RETRY_AFTER, whole_seconds(retry_after).into());
             }
             _ => {}

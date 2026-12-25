@@ -265,3 +265,24 @@ fn header_values_are_never_echoed() {
         assert!(message.starts_with("line 12, `request_headers`"), "{message}");
     }
 }
+
+#[test]
+fn mistakes_in_target_settings_are_explained() {
+    let single = "upstream = \"http://127.0.0.1:9001\"";
+    let weighted =
+        |weight: &str| format!("upstreams = [{{ url = \"http://127.0.0.1:1\", weight = {weight} }}]");
+    parse(&valid().replace(single, &weighted("100"))).unwrap();
+    for (settings, expected) in [
+        (weighted("0"), "weight must be"),
+        (weighted("101"), "weight must be"),
+        ("upstreams = [5]".to_owned(), "an upstream is either"),
+        (format!("{single}\nretries = 6"), "retries must be"),
+        (format!("{single}\nhealth_path = \"health\""), "`health_path` must start"),
+        (format!("{single}\nhealth_threshold = 2"), "need it"),
+        (format!("{single}\nrespond = {{ status = 200 }}"), "exactly one of"),
+        ("respond = { status = 99 }".to_owned(), "respond needs a status"),
+    ] {
+        let message = error_after_replacing(single, &settings);
+        assert!(message.contains(expected), "{settings}: {message}");
+    }
+}

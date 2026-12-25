@@ -10,6 +10,7 @@ use hyper::{Method, Request, Response};
 use crate::config::Config;
 use crate::failed_keys::FailedKeys;
 use crate::forward::Forwarding;
+use crate::health::{HealthChecks, Probe};
 use crate::hosts::HostName;
 use crate::keys::{API_KEY_HEADER, Client, KeyRing};
 use crate::limits::Limits;
@@ -30,6 +31,7 @@ pub struct Gateway {
     routes: Vec<Route>,
     limits: Limits,
     http: UpstreamClient,
+    health_checks: HealthChecks,
 }
 
 impl Gateway {
@@ -49,7 +51,30 @@ impl Gateway {
             failed_keys: config.failed_key_limit.map(|limit| Arc::new(FailedKeys::new(limit))),
             health_check: config.health_check,
             routes: config.routes,
+            health_checks: HealthChecks::default(),
         })
+    }
+
+    /// Separate from `new`, because a successor first takes over the targets it already knows.
+    pub fn with_health_checks(mut self) -> Self {
+        for route in &self.routes {
+            let Some(targets) = route.targets() else {
+                continue;
+            };
+            let Some(check) = &targets.policy().health_check else {
+                continue;
+            };
+            for target in targets.iter() {
+                self.health_checks.start(Probe {
+                    check: check.clone(),
+                    target: target.clone(),
+                    route_name: route.name().to_string(),
+                    request_headers: route.request_headers.clone(),
+                    http: self.http.clone(),
+                });
+            }
+        }
+        self
     }
 
     /// A gateway for a changed config that remembers who used how much of which limit.
@@ -62,10 +87,10 @@ impl Gateway {
         }
         for route in &mut successor.routes {
             if let Some(old) = self.routes.iter().find(|old| old.name() == route.name()) {
-                route.keep_rate_limit_state_of(old, Instant::now());
+                route.keep_state_of(old, Instant::now());
             }
         }
-        Ok(successor)
+        Ok(successor.with_health_checks())
     }
 
     pub async fn handle(&self, request: Request<Incoming>, peer: Peer) -> Response<ReplyBody> {
