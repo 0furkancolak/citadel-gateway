@@ -22,32 +22,20 @@ mod system {
     use std::ffi::c_int;
     use std::io;
 
-    /// From `sys/resource.h`.
-    const RLIMIT_NOFILE: c_int = 8;
-
-    #[repr(C)]
-    struct FileLimit {
-        current: u64,
-        highest_allowed: u64,
-    }
-
-    unsafe extern "C" {
-        fn getrlimit(resource: c_int, limit: *mut FileLimit) -> c_int;
-        fn setrlimit(resource: c_int, limit: *const FileLimit) -> c_int;
-    }
+    use libc::{RLIMIT_NOFILE, getrlimit, rlimit, setrlimit};
 
     pub fn allow(needed: u64) -> Result<(), String> {
-        let mut limit = FileLimit { current: 0, highest_allowed: 0 };
-        // SAFETY: `limit` has the layout of `struct rlimit` and lives through the call.
+        let mut limit = rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `limit` lives through the call.
         check(unsafe { getrlimit(RLIMIT_NOFILE, &raw mut limit) })?;
-        if limit.current >= needed {
+        if limit.rlim_cur >= needed {
             return Ok(());
         }
-        limit.current = needed.min(limit.highest_allowed);
+        limit.rlim_cur = needed.min(limit.rlim_max);
         // SAFETY: as above, and the call only reads `limit`.
         check(unsafe { setrlimit(RLIMIT_NOFILE, &raw const limit) })?;
-        if limit.current < needed {
-            return Err(format!("the system allows only {}", limit.highest_allowed));
+        if limit.rlim_cur < needed {
+            return Err(format!("the system allows only {}", limit.rlim_max));
         }
         Ok(())
     }
