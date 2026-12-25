@@ -6,7 +6,7 @@ Bu adımlar yalnızca repo sahibi içindir. Hiçbiri kendiliğinden çalışmaz.
 
 1. PR'ı birleştirebilirsiniz.
 2. Repo adını Settings → General → Repository name altında `citadel-gateway` yapabilirsiniz. README ve `Cargo.toml` bağlantıları bu adı kullanır.
-3. Repoyu Settings → General → Danger Zone altında herkese açabilirsiniz. Commit geçmişi de herkese açılır; ilk commit'lerin yazar e-postası görünür.
+3. Repoyu Settings → General → Danger Zone altında herkese açabilirsiniz. Commit geçmişi de herkese açılır; ilk commit'lerin yazar e-postası görünür. Diğer commit mesajlarındaki `claude.ai/code/session_...` bağlantıları da görünür.
 4. Settings → Advanced Security altında "Private vulnerability reporting" seçeneğini açabilirsiniz. `SECURITY.md` bunu kullanır.
 5. Settings → General → Social preview alanına `assets/logo/social.png` dosyasını yükleyebilirsiniz.
 
@@ -39,5 +39,7 @@ Bu dosyalar ve değerler repoya konmaz. İmzalama ve Apple onayı henüz gerçek
    ```
 3. Actions → Release → Run workflow ile paketleri etiketsiz deneyebilirsiniz.
 4. `v0.1.0` gibi, sürümle aynı adı taşıyan bir etiket gönderdiğinizde `Release` işi testleri macOS ve Linux'ta çalıştırır, paketleri ve `SHA256SUMS` dosyasını bir taslak sürüme ekler. Taslağı yalnızca siz görürsünüz ve elle yayınlarsınız.
+
+Linux paketi, eski dağıtımlarda da çalışması için `ubuntu-22.04` üzerinde derlenir. GitHub bu sistemi Nisan 2027'de kaldıracağını duyurdu. O tarihten önce `release.yml` içindeki adı `ubuntu-24.04` yapabilirsiniz; README'deki glibc sürümü de 2.39 olur.
 
 Özel repoda macOS dakikaları Linux'un on katı sayılır. Herkese açık repoda Actions ücretsizdir.

@@ -1,19 +1,40 @@
+<p align="center"><img src="assets/logo/logo.svg" width="128" alt="citadel-gateway logosu"></p>
+
 # citadel-gateway
+
+[English](README.en.md)
 
 HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API anahtarını ve yol iznini kontrol eder, anahtar başına hız sınırı uygular ve isteği yoluna göre doğru servise iletir. Bir yolun birden çok hedefi olabilir. İsterseniz HTTPS ile dinler, kota tutar, yanıtları önbelleğe alır ve ölçümlerini canlı ekranda gösterir. İstek ve yanıt gövdeleri belleğe toplanmadan akar.
 
-## Çalıştırma
+## Kurulum
 
-Rust'ın güncel kararlı sürümü ve bir C derleyicisi yeterlidir (TLS kitaplığı `aws-lc-rs` C kodu içerir). Mac'te derleyici Xcode komut satırı araçlarıyla gelir.
+**Paketten:** [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasından sisteminize uygun dosyayı indirebilirsiniz. Apple Silicon Mac için `.zip`, x86_64 Linux için `.tar.gz` vardır. Linux paketi glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04). Linux'ta:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf citadel-gateway-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
+./citadel-gateway --version
+```
+
+Mac'te paket tanınan bir geliştirici tarafından imzalanmamışsa sistem programı açmayabilir. Önce `shasum -a 256` çıktısını `SHA256SUMS` ile karşılaştırıp sonra `xattr -d com.apple.quarantine citadel-gateway` komutunu çalıştırabilirsiniz.
+
+**Kaynaktan:** Rust'ın güncel kararlı sürümü ve bir C derleyicisi yeterlidir (TLS kitaplığı `aws-lc-rs` C kodu içerir). Mac'te derleyici Xcode komut satırı araçlarıyla gelir.
 
 ```sh
 cargo build --release
 ```
 
+Program `target/release/citadel-gateway` yolunda oluşur.
+
+## Çalıştırma
+
+Aşağıdaki örneklerde program ve `gateway.example.toml` bulunduğunuz klasördedir. Paketten kurduysanız böyledir, kaynaktan derlediyseniz `./citadel-gateway` yerine `./target/release/citadel-gateway` yazabilirsiniz.
+
 Yeni bir anahtar üretebilirsiniz. Anahtar yalnızca bu çıktıda görünür, dosyaya yazılmaz:
 
 ```sh
-./target/release/citadel-gateway new-key mobil
+./citadel-gateway new-key mobil
 ```
 
 ```
@@ -31,10 +52,10 @@ sha256 = "<anahtarın özeti>"
 Elinizdeki bir anahtarın özetini de alabilirsiniz. Anahtar standart girdiden okunduğu için kabuk geçmişine ve süreç listesine düşmez:
 
 ```sh
-./target/release/citadel-gateway hash-key < anahtar.txt
+./citadel-gateway hash-key < anahtar.txt
 ```
 
-Çıkan `[[keys]]` bölümünü yapılandırma dosyasına ekleyebilirsiniz. Bütün ayarlar [gateway.example.toml](gateway.example.toml) dosyasında açıklamalarıyla bulunur. En kısa hali:
+`new-key` çıktısındaki `[[keys]]` bölümünü yapılandırma dosyasına ekleyebilirsiniz. Bütün ayarlar [gateway.example.toml](gateway.example.toml) dosyasında açıklamalarıyla bulunur. En kısa hali:
 
 ```toml
 [rate_limit]
@@ -59,7 +80,7 @@ strip_prefix = true
 mkdir -p site
 echo merhaba > site/a.txt
 python3 -m http.server 9002 --bind 127.0.0.1 -d site &
-./target/release/citadel-gateway gateway.example.toml &
+./citadel-gateway gateway.example.toml &
 curl -i -H 'X-API-Key: ornek-anahtar-gercekte-kullanmayin' http://127.0.0.1:8080/api/files/a.txt
 ```
 
@@ -226,3 +247,7 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 - Tamamen durmayıp çok yavaş ilerleyen istemciler için toplam süre sınırı yoktur, yalnızca `max_connections` ile sınırlanırlar.
 - `trusted_proxies` yazılmazsa gelen `X-Forwarded-For` servise olduğu gibi geçer. Değere güvenilip güvenilmeyeceğini servis kendisi belirlemelidir. Ağ geçidinin eklediği adres her zaman sondakidir.
 - Özetler tuzsuz SHA-256'dır. Rastgele üretilmiş uzun anahtarlar için uygundur, tahmin edilebilir parolalar için uygun değildir.
+
+## Lisans
+
+[MIT](LICENSE). Programın içindeki kitaplıkların lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır. Güvenlik açıklarını [SECURITY.md](SECURITY.md) dosyasındaki yolla bildirebilirsiniz.

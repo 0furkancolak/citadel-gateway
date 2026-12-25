@@ -40,6 +40,7 @@ mod tls;
 mod upstream_client;
 mod websocket;
 
+use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -62,35 +63,52 @@ const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSI
 
 const USAGE_ERROR: u8 = 2;
 
+/// A forgotten argument must not turn these into the name of a config.
+const COMMANDS_WITH_ARGUMENT: [&str; 4] = ["check", "routes", "new-key", "monitor"];
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments.as_slice() {
-        ["--help" | "-h"] => print(USAGE),
-        ["--version" | "-V"] => print(VERSION),
-        ["hash-key"] => report(keys::print_hash_of_stdin_key()),
-        ["new-key", name] => report(new_key::print(name)),
-        ["check", path] => report(inspect::check(Path::new(path))),
-        ["routes", path] => report(inspect::print_routes(Path::new(path))),
+        ["--help" | "-h"] => show(USAGE),
+        ["--version" | "-V"] => show(VERSION),
+        ["hash-key"] => show_outcome(keys::hash_of_stdin_key()),
+        ["new-key", name] => show_outcome(new_key::create(name)),
+        ["check", path] => show_outcome(inspect::check(Path::new(path))),
+        ["routes", path] => show_outcome(inspect::routes(Path::new(path))),
         ["monitor", address] => report(monitor::run(address)),
-        [path] if !path.starts_with('-') => report(server::run(Path::new(path))),
+        [path] if is_config_path(path) => report(server::run(Path::new(path))),
         _ => {
-            eprintln!("{USAGE}");
+            log::problem(USAGE);
             ExitCode::from(USAGE_ERROR)
         }
     }
 }
 
-fn print(text: &str) -> ExitCode {
-    println!("{text}");
-    ExitCode::SUCCESS
+fn is_config_path(argument: &str) -> bool {
+    !argument.starts_with('-') && !COMMANDS_WITH_ARGUMENT.contains(&argument)
+}
+
+fn show_outcome(outcome: Result<String, String>) -> ExitCode {
+    match outcome {
+        Ok(text) => show(&text),
+        Err(message) => report(Err(message)),
+    }
+}
+
+fn show(text: &str) -> ExitCode {
+    match writeln!(io::stdout(), "{text}") {
+        // The reader has seen enough, as `head` does.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        outcome => report(outcome.map_err(|error| format!("cannot write the output: {error}"))),
+    }
 }
 
 fn report(outcome: Result<(), String>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("{message}");
+            log::problem(&message);
             ExitCode::FAILURE
         }
     }

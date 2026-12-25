@@ -15,17 +15,14 @@ const RANDOM_BYTES: usize = 32;
 /// The random numbers of the operating system, on Linux as well as on macOS.
 const RANDOM_SOURCE: &str = "/dev/urandom";
 
-/// The only place where the program ever shows a key.
-pub fn print(name: &str) -> Result<(), String> {
+/// The only text of the program that ever contains a key.
+pub fn create(name: &str) -> Result<String, String> {
     if !is_printable_name(name) {
         return Err("the name must be non-empty printable text".to_owned());
     }
     let key = random_key().map_err(|error| format!("cannot read random numbers: {error}"))?;
-    println!(
-        "API key, shown only this once:\n\n{key}\n\nEntry for the config:\n\n{}",
-        config_entry(name, &key)
-    );
-    Ok(())
+    let entry = config_entry(name, &key);
+    Ok(format!("API key, shown only this once:\n\n{key}\n\nEntry for the config:\n\n{entry}"))
 }
 
 fn random_key() -> io::Result<String> {

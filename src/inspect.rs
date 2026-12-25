@@ -11,7 +11,7 @@ use crate::targets::{Target, Targets};
 use crate::tls::{self, TlsFiles};
 
 /// Goes as far as a start would, but listens on nothing and writes nothing.
-pub fn check(path: &Path) -> Result<(), String> {
+pub fn check(path: &Path) -> Result<String, String> {
     let config = config::load(path)?;
     config.tls.as_ref().map(TlsFiles::load).transpose()?;
     if config.routes.iter().filter_map(Route::targets).any(Targets::use_https) {
@@ -19,16 +19,16 @@ pub fn check(path: &Path) -> Result<(), String> {
     }
     config.usage_file.as_deref().map(Ledger::open).transpose()?;
 
-    println!("{} is valid", path.display());
-    println!("  listens on {}://{}", config.protocol().name(), config.listen);
+    let mut lines = vec![
+        format!("{} is valid", path.display()),
+        format!("  listens on {}://{}", config.protocol().name(), config.listen),
+    ];
     if let Some(address) = config.metrics_listen {
-        println!("  metrics on http://{address}/metrics");
+        lines.push(format!("  metrics on http://{address}/metrics"));
     }
-    println!("  {} keys, {} routes", config.keys.len(), config.routes.len());
-    for warning in warnings(&config) {
-        println!("warning: {warning}");
-    }
-    Ok(())
+    lines.push(format!("  {} keys, {} routes", config.keys.len(), config.routes.len()));
+    lines.extend(warnings(&config).iter().map(|warning| format!("warning: {warning}")));
+    Ok(lines.join("\n"))
 }
 
 fn warnings(config: &Config) -> Vec<String> {
@@ -58,17 +58,16 @@ fn warnings_about_key(key: &KeyConfig, routes: &[Route]) -> Vec<String> {
     warnings
 }
 
-pub fn print_routes(path: &Path) -> Result<(), String> {
+pub fn routes(path: &Path) -> Result<String, String> {
     let config = config::load(path)?;
     let mut routes: Vec<&Route> = config.routes.iter().collect();
     // The order in which they are considered, so the first line that fits is the answer.
     routes.sort_by_key(|route| std::cmp::Reverse(route.precedence()));
     let names: Vec<String> = routes.iter().map(|route| route.name().to_string()).collect();
     let width = names.iter().map(|name| name.chars().count()).max().unwrap_or_default();
-    for (route, name) in routes.iter().zip(&names) {
-        println!("{name:width$}  -> {}", describe(route));
-    }
-    Ok(())
+    let lines =
+        routes.iter().zip(&names).map(|(route, name)| format!("{name:width$}  -> {}", describe(route)));
+    Ok(lines.collect::<Vec<String>>().join("\n"))
 }
 
 fn describe(route: &Route) -> String {

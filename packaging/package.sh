@@ -33,12 +33,18 @@ make_app() {
     cp "$binary" "$contents/MacOS/$name"
 }
 
+# Messages of the program hold the paths of the sources; keep the name of the builder out of them.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 cargo build --release --locked ${features[@]+"${features[@]}"}
 binary="${CARGO_TARGET_DIR:-target}/release/$name"
 
 rm -rf "dist/$folder"
 mkdir -p "dist/$folder"
 cp "$binary" LICENSE THIRD_PARTY_LICENSES.txt README.md README.en.md CHANGELOG.md "dist/$folder/"
+# The README files show the logo and tell the reader to start from the example config.
+cp gateway.example.toml SECURITY.md "dist/$folder/"
+mkdir -p "dist/$folder/assets/logo"
+cp assets/logo/logo.svg "dist/$folder/assets/logo/"
 
 if [ "$(uname)" = Darwin ]; then
     sign "dist/$folder/$name"
@@ -52,7 +58,7 @@ if [ "$(uname)" = Darwin ]; then
     ditto -c -k --keepParent "dist/$folder" "dist/$archive"
 else
     archive="$folder.tar.gz"
-    tar -C dist -czf "dist/$archive" "$folder"
+    tar -C dist --owner=0 --group=0 --numeric-owner -czf "dist/$archive" "$folder"
 fi
 "dist/$folder/$name" --version
 echo "dist/$archive"

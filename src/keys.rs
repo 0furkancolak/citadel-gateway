@@ -147,14 +147,13 @@ impl KeyRing {
 }
 
 /// Reads from stdin so that the key stays out of the process list and shell history.
-pub fn print_hash_of_stdin_key() -> Result<(), String> {
+pub fn hash_of_stdin_key() -> Result<String, String> {
     let mut input = Vec::new();
     io::stdin()
         .take(MAX_KEY_BYTES as u64 + 1)
         .read_to_end(&mut input)
         .map_err(|error| format!("cannot read the key from stdin: {error}"))?;
-    println!("{}", hash_new_key(&input)?);
-    Ok(())
+    Ok(hash_new_key(&input)?.to_string())
 }
 
 fn hash_new_key(input: &[u8]) -> Result<KeyHash, String> {

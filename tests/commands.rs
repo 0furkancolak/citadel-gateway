@@ -122,3 +122,26 @@ fn monitor_explains_what_it_needs() {
         assert!(String::from_utf8(output.stderr).unwrap().contains(expected));
     }
 }
+
+#[test]
+fn a_command_without_its_argument_explains_the_usage() {
+    for command in ["check", "routes", "new-key", "monitor"] {
+        let output = run(&[command]);
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}: {text}");
+        assert!(text.starts_with("Usage:"), "{command}: {text}");
+    }
+}
+
+#[test]
+fn a_reader_that_leaves_early_does_not_crash_a_command() {
+    let config = TempFile::new(&toml());
+    let path = config.0.to_str().unwrap();
+    for arguments in [&["--help"][..], &["new-key", "name"], &["check", path], &["routes", path]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = gateway_command().args(arguments).stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{arguments:?}");
+        assert_eq!(output.stderr, b"", "{arguments:?}");
+    }
+}
