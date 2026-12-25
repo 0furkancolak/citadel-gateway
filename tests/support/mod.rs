@@ -125,9 +125,14 @@ impl Gateway {
     }
 
     pub fn start_with(toml: &str) -> Self {
+        Self::start_through(gateway_command(), toml)
+    }
+
+    /// Starts a command that runs the gateway with the config path as its last argument.
+    pub fn start_through(mut command: Command, toml: &str) -> Self {
         let config = TempFile::new(toml);
         let mut process =
-            gateway_command().arg(&config.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            command.arg(&config.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let output = Arc::new(Mutex::new(String::new()));
         collect_lines(process.stdout.take().unwrap(), output.clone());
         collect_lines(process.stderr.take().unwrap(), output.clone());
@@ -148,8 +153,11 @@ impl Gateway {
     }
 
     pub fn signal(&self, signal: &str) {
-        let pid = self.process.id().to_string();
-        assert!(Command::new("kill").args([signal, &pid]).status().unwrap().success());
+        assert!(Command::new("kill").args([signal, &self.process_id()]).status().unwrap().success());
+    }
+
+    pub fn process_id(&self) -> String {
+        self.process.id().to_string()
     }
 
     /// Replaces the config file, asks for a reload and waits for the outcome.
@@ -230,12 +238,19 @@ fn wait_for_address(process: &mut Child, output: &Mutex<String>) -> SocketAddr {
     address.unwrap()
 }
 
-pub fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
+pub fn wait_until(what: &str, condition: impl FnMut() -> bool) {
+    assert!(is_true_in_time(condition), "timed out waiting for: {what}");
+}
+
+pub fn is_true_in_time(mut condition: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + PATIENCE;
     while !condition() {
-        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        if Instant::now() >= deadline {
+            return false;
+        }
         thread::sleep(Duration::from_millis(10));
     }
+    true
 }
 
 pub struct Reply {
@@ -292,11 +307,13 @@ pub fn upstream(handler: impl Fn(TcpStream) + Send + Sync + 'static) -> SocketAd
 
 /// An address that refuses connections until the test process ends.
 pub fn unused_address() -> SocketAddr {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = socket.local_addr().unwrap();
-    // A closed socket would free the port, and the server of another test could get it.
-    std::mem::forget(socket);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    // The outgoing end of a connection keeps its port reserved, and nobody listens there. A socket
+    // that is only bound would do on Linux, but macOS leaves attempts to reach it unanswered.
+    let connection = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let address = connection.local_addr().unwrap();
+    // Closing either end would free the port, and the server of another test could get it.
+    std::mem::forget((listener, connection));
     address
 }
 
