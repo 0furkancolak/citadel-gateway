@@ -22,6 +22,7 @@ mod live;
 mod log;
 mod metrics;
 mod metrics_server;
+mod monitor;
 mod peer;
 mod proxy;
 mod quota;
@@ -43,6 +44,8 @@ const USAGE: &str = "\
 Usage:
   citadel-gateway <config.toml>   start the gateway
   citadel-gateway hash-key        read an API key from stdin, print its SHA-256 for the config
+  citadel-gateway monitor <address>
+                                  watch a running gateway through its `metrics_listen` address
   citadel-gateway --version       print the version
   citadel-gateway --help          print this text
 
@@ -61,6 +64,7 @@ fn main() -> ExitCode {
         ["--help" | "-h"] => print(USAGE),
         ["--version" | "-V"] => print(VERSION),
         ["hash-key"] => report(keys::print_hash_of_stdin_key()),
+        ["monitor", address] => report(monitor::run(address)),
         [path] if !path.starts_with('-') => report(server::run(Path::new(path))),
         _ => {
             eprintln!("{USAGE}");
