@@ -48,10 +48,12 @@ impl RateLimit {
     }
 }
 
+#[derive(Debug)]
 pub struct TokenBucket {
     level: Mutex<Level>,
 }
 
+#[derive(Debug)]
 struct Level {
     limit: RateLimit,
     tokens: f64,
@@ -62,6 +64,10 @@ impl TokenBucket {
     pub fn new(limit: RateLimit) -> Self {
         let level = Level { limit, tokens: limit.capacity(), updated: Instant::now() };
         Self { level: Mutex::new(level) }
+    }
+
+    pub fn limit(&self) -> RateLimit {
+        self.level.lock().unwrap_or_else(PoisonError::into_inner).limit
     }
 
     /// Keeps the tokens that are left, so a changed limit does not forgive past requests.

@@ -10,6 +10,7 @@ use hyper_util::rt::{TokioExecutor, TokioTimer};
 
 use crate::body::UploadBody;
 use crate::routes::Route;
+use crate::targets::Targets;
 use crate::tls;
 
 pub type UpstreamClient = Client<HttpsConnector<HttpConnector>, UploadBody>;
@@ -21,7 +22,7 @@ pub fn build(
     extra_roots: Option<&Path>,
     upstream_timeout: Duration,
 ) -> Result<UpstreamClient, String> {
-    let uses_https = routes.iter().any(|route| route.targets.use_https());
+    let uses_https = routes.iter().filter_map(Route::targets).any(Targets::use_https);
     let tls = if uses_https { tls::client_config(extra_roots)? } else { tls::client_config_without_roots()? };
     let mut tcp = HttpConnector::new();
     tcp.enforce_http(false);

@@ -1,6 +1,9 @@
-//! Path prefix routing.
+//! Routing by host and path prefix.
 
 use std::fmt;
+use std::num::NonZeroU64;
+use std::sync::Arc;
+use std::time::Instant;
 
 use hyper::Uri;
 use hyper::header::HeaderValue;
@@ -8,13 +11,19 @@ use hyper::http::uri::PathAndQuery;
 use serde::Deserialize;
 
 use crate::cors::CorsPolicy;
+use crate::fixed_reply::FixedReply;
+use crate::header_rules::HeaderRules;
+use crate::hosts::HostName;
+use crate::limits::LimitOverrides;
+use crate::rate_limit::{RateLimit, TokenBucket};
 use crate::targets::{Target, Targets, Upstream};
 
 #[cfg(test)]
 mod tests;
 
 pub const PREFIX_RULE: &str = "prefix must be a plain path that starts with `/`";
-pub const TARGET_RULE: &str = "a route needs either `upstream` or a non-empty `upstreams` list";
+pub const TARGET_RULE: &str =
+    "a route needs exactly one of `upstream`, a non-empty `upstreams` list and `respond`";
 
 /// The length of an escape such as `%2F`.
 const ESCAPE_LENGTH: usize = 3;
@@ -22,44 +31,100 @@ const ESCAPE_LENGTH: usize = 3;
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RouteConfig")]
 pub struct Route {
-    pub prefix: PathPrefix,
-    pub targets: Targets,
+    /// Without a host the route serves every host.
+    host: Option<HostName>,
+    prefix: PathPrefix,
+    pub destination: Destination,
+    /// Answers with 503 instead of using the destination.
+    pub maintenance: bool,
     /// Removes the prefix from the path before forwarding.
     strip_prefix: bool,
     pub cors: Option<CorsPolicy>,
     /// Lets clients turn a request into a WebSocket connection.
     pub websocket: bool,
+    /// Shared by everyone who uses the route.
+    pub bucket: Option<Arc<TokenBucket>>,
+    pub limits: LimitOverrides,
+    pub request_headers: HeaderRules,
+    pub response_headers: HeaderRules,
+}
+
+#[derive(Debug)]
+pub enum Destination {
+    Upstream(Targets),
+    Reply(FixedReply),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RouteConfig {
+    host: Option<HostName>,
     prefix: PathPrefix,
     upstream: Option<Upstream>,
     upstreams: Option<Vec<Upstream>>,
+    respond: Option<FixedReply>,
+    #[serde(default)]
+    maintenance: bool,
     #[serde(default)]
     strip_prefix: bool,
     cors: Option<CorsPolicy>,
     #[serde(default)]
     websocket: bool,
+    rate_limit: Option<RateLimit>,
+    max_body_bytes: Option<u64>,
+    upstream_timeout_ms: Option<NonZeroU64>,
+    stream_idle_timeout_ms: Option<NonZeroU64>,
+    #[serde(default)]
+    request_headers: HeaderRules,
+    #[serde(default)]
+    response_headers: HeaderRules,
 }
 
 impl TryFrom<RouteConfig> for Route {
     type Error = &'static str;
 
     fn try_from(config: RouteConfig) -> Result<Self, Self::Error> {
-        let upstreams = match (config.upstream, config.upstreams) {
-            (Some(upstream), None) => vec![upstream],
-            (None, Some(upstreams)) if !upstreams.is_empty() => upstreams,
+        let destination = match (config.upstream, config.upstreams, config.respond) {
+            (Some(upstream), None, None) => Destination::Upstream(Targets::new(vec![upstream])),
+            (None, Some(upstreams), None) if !upstreams.is_empty() => {
+                Destination::Upstream(Targets::new(upstreams))
+            }
+            (None, None, Some(reply)) => Destination::Reply(reply),
             _ => return Err(TARGET_RULE),
         };
         Ok(Self {
+            host: config.host,
             prefix: config.prefix,
-            targets: Targets::new(upstreams),
+            destination,
+            maintenance: config.maintenance,
             strip_prefix: config.strip_prefix,
             cors: config.cors,
             websocket: config.websocket,
+            bucket: config.rate_limit.map(|limit| Arc::new(TokenBucket::new(limit))),
+            limits: LimitOverrides {
+                max_body_bytes: config.max_body_bytes,
+                upstream_timeout_ms: config.upstream_timeout_ms,
+                stream_idle_timeout_ms: config.stream_idle_timeout_ms,
+            },
+            request_headers: config.request_headers,
+            response_headers: config.response_headers,
         })
+    }
+}
+
+/// What tells routes apart, and how they are named in logs.
+#[derive(PartialEq, Eq, Hash)]
+pub struct RouteName<'a> {
+    host: Option<&'a HostName>,
+    prefix: &'a PathPrefix,
+}
+
+impl fmt::Display for RouteName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self.host {
+            Some(host) => write!(formatter, "{host}{}", self.prefix),
+            None => write!(formatter, "{}", self.prefix),
+        }
     }
 }
 
@@ -131,6 +196,29 @@ impl TryFrom<String> for PathPrefix {
 }
 
 impl Route {
+    pub fn name(&self) -> RouteName<'_> {
+        RouteName { host: self.host.as_ref(), prefix: &self.prefix }
+    }
+
+    pub fn targets(&self) -> Option<&Targets> {
+        match &self.destination {
+            Destination::Upstream(targets) => Some(targets),
+            Destination::Reply(_) => None,
+        }
+    }
+
+    /// Continues the counting of the route that this one replaces.
+    pub fn keep_rate_limit_state_of(&mut self, old: &Self, now: Instant) {
+        if let (Some(old), Some(new)) = (&old.bucket, &mut self.bucket) {
+            old.change_limit(new.limit(), now);
+            *new = old.clone();
+        }
+    }
+
+    fn serves(&self, host: Option<&HostName>, path: &str) -> bool {
+        (self.host.is_none() || self.host.as_ref() == host) && self.prefix.covers(path)
+    }
+
     pub fn upstream_uri(&self, requested: &Uri, target: &Target) -> Result<Uri, hyper::http::Error> {
         let path = self.upstream_path(requested.path());
         let path_and_query = match requested.query() {
@@ -165,9 +253,13 @@ impl Route {
     }
 }
 
-/// The longest matching prefix wins, whatever the order in the config.
-pub fn find<'a>(routes: &'a [Route], path: &str) -> Option<&'a Route> {
-    routes.iter().filter(|route| route.prefix.covers(path)).max_by_key(|route| route.prefix.0.len())
+/// A route for the requested host wins over one for every host, then the longest matching prefix
+/// wins, whatever the order in the config.
+pub fn find<'a>(routes: &'a [Route], host: Option<&HostName>, path: &str) -> Option<&'a Route> {
+    routes
+        .iter()
+        .filter(|route| route.serves(host, path))
+        .max_by_key(|route| (route.host.is_some(), route.prefix.0.len()))
 }
 
 /// Detects `.` and `..` segments, however often they are percent-encoded and also with path

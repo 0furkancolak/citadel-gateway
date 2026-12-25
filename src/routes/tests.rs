@@ -6,21 +6,19 @@ enum Prefix {
 }
 
 fn route(prefix: &str, upstream: &str, handling: Prefix) -> Route {
-    Route {
-        prefix: PathPrefix::try_from(prefix.to_owned()).unwrap(),
-        targets: Targets::new(vec![Upstream::try_from(format!("http://{upstream}")).unwrap()]),
-        strip_prefix: matches!(handling, Prefix::Strip),
-        cors: None,
-        websocket: false,
-    }
+    route_with(prefix, upstream, &format!("strip_prefix = {}", matches!(handling, Prefix::Strip)))
+}
+
+fn route_with(prefix: &str, upstream: &str, settings: &str) -> Route {
+    toml::from_str(&format!("prefix = {prefix:?}\nupstream = \"http://{upstream}\"\n{settings}")).unwrap()
 }
 
 fn only_target(route: &Route) -> &Target {
-    route.targets.in_order_of_preference(std::time::Instant::now())[0]
+    route.targets().unwrap().in_order_of_preference(Instant::now())[0]
 }
 
 fn upstream_for(routes: &[Route], path: &str) -> Option<String> {
-    find(routes, path).map(|route| only_target(route).authority().to_string())
+    find(routes, None, path).map(|route| only_target(route).authority().to_string())
 }
 
 #[test]
@@ -37,9 +35,9 @@ fn longest_prefix_wins_on_segment_boundaries() {
 #[test]
 fn root_prefix_catches_every_path_but_not_the_asterisk_form() {
     let routes = [route("/", "all:80", Prefix::Keep)];
-    assert!(find(&routes, "/").is_some());
-    assert!(find(&routes, "/anything").is_some());
-    assert!(find(&routes, "*").is_none());
+    assert!(find(&routes, None, "/").is_some());
+    assert!(find(&routes, None, "/anything").is_some());
+    assert!(find(&routes, None, "*").is_none());
 }
 
 #[test]
@@ -132,4 +130,22 @@ fn stripping_a_differently_encoded_prefix_leaves_the_rest_untouched() {
         .upstream_uri(&"/%c3%bcr%c3%bcn/%c5%9f%2Fx/?q=%c3".parse().unwrap(), only_target(&stripped))
         .unwrap();
     assert_eq!(uri, "http://up:81/%c5%9f%2Fx/?q=%c3");
+}
+
+#[test]
+fn a_route_for_the_host_wins_over_a_longer_prefix_for_every_host() {
+    let routes = [
+        route_with("/", "a:80", "host = \"a.example\""),
+        route_with("/api", "any:80", ""),
+        route_with("/api", "b:80", "host = \"b.example\""),
+    ];
+    let upstream_of = |host: &str, path: &str| {
+        let host = HostName::try_from(host.to_owned()).unwrap();
+        find(&routes, Some(&host), path).map(|route| only_target(route).authority().to_string())
+    };
+    assert_eq!(upstream_of("a.example", "/api/x").as_deref(), Some("a:80"));
+    assert_eq!(upstream_of("b.example", "/api/x").as_deref(), Some("b:80"));
+    assert_eq!(upstream_of("c.example", "/api/x").as_deref(), Some("any:80"));
+    assert_eq!(upstream_of("b.example", "/other"), None);
+    assert_eq!(upstream_for(&routes, "/api").as_deref(), Some("any:80"));
 }

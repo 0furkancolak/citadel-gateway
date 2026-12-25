@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::de::{Deserialize, Deserializer, Error};
 
 use crate::keys::KeyHash;
+use crate::limits::{Limits, milliseconds};
 use crate::peer::Protocol;
 use crate::rate_limit::RateLimit;
 use crate::routes::{PathPrefix, Route};
@@ -37,7 +38,7 @@ pub struct Config {
     #[serde(default = "default_max_connections")]
     max_connections: NonZeroU32,
     #[serde(default = "default_max_body_bytes")]
-    pub max_body_bytes: u64,
+    max_body_bytes: u64,
     #[serde(default = "default_upstream_timeout_ms")]
     upstream_timeout_ms: NonZeroU64,
     #[serde(default = "default_stream_idle_timeout_ms")]
@@ -75,25 +76,18 @@ impl Config {
         if self.tls.is_some() { Protocol::Https } else { Protocol::Http }
     }
 
-    /// Longest wait from forwarding a request until the upstream sends response headers.
-    pub fn upstream_timeout(&self) -> Duration {
-        Duration::from_millis(self.upstream_timeout_ms.get())
-    }
-
-    /// Longest silence allowed inside a streamed response.
-    pub fn stream_idle_timeout(&self) -> Duration {
-        Duration::from_millis(self.stream_idle_timeout_ms.get())
-    }
-
-    /// Longest time a client connection may move no byte. Every legitimate silence ends sooner:
-    /// the upstream timeout bounds the wait for a response, the idle timeout each gap in it.
-    pub fn client_stall_limit(&self) -> Duration {
-        self.upstream_timeout().saturating_add(self.stream_idle_timeout())
+    /// What applies wherever a route does not say otherwise.
+    pub fn limits(&self) -> Limits {
+        Limits {
+            max_body_bytes: self.max_body_bytes,
+            upstream_timeout: milliseconds(self.upstream_timeout_ms),
+            stream_idle_timeout: milliseconds(self.stream_idle_timeout_ms),
+        }
     }
 
     /// Longest wait for running requests after a termination signal.
     pub fn shutdown_timeout(&self) -> Duration {
-        Duration::from_millis(self.shutdown_timeout_ms.get())
+        milliseconds(self.shutdown_timeout_ms)
     }
 
     /// Files named in the config are found next to it, wherever the gateway is started.
@@ -119,7 +113,7 @@ impl Config {
         }
         require_unique("key name", self.keys.iter().map(|key| &key.name))?;
         require_unique("key sha256", self.keys.iter().map(|key| &key.sha256))?;
-        require_unique("route prefix", self.routes.iter().map(|route| &route.prefix))
+        require_unique("route prefix", self.routes.iter().map(Route::name))
     }
 }
 

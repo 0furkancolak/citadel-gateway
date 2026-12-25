@@ -82,6 +82,13 @@ strip_prefix = true
     }
 }
 
+/// Adds settings to the `/up` route of a config made by `Settings`.
+pub fn with_route_settings(toml: &str, settings: &str) -> String {
+    let prefix = "prefix = \"/up\"";
+    assert!(toml.contains(prefix));
+    toml.replace(prefix, &format!("{prefix}\n{settings}"))
+}
+
 pub struct TempFile(pub PathBuf);
 
 impl TempFile {

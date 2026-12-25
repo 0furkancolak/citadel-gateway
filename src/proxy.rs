@@ -1,31 +1,23 @@
 //! The path of one request: identify, limit, route, forward.
 
-use std::error::Error;
-use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use http_body_util::BodyExt;
 use hyper::body::{Body, Incoming};
-use hyper::header::{HeaderMap, LOCATION, ORIGIN};
-use hyper::http::request::Parts;
-use hyper::upgrade::OnUpgrade;
-use hyper::{Method, Request, Response, StatusCode, Version};
-use hyper_util::client::legacy::Error as ForwardError;
-use tokio::time::timeout_at;
+use hyper::header::{HeaderMap, ORIGIN};
+use hyper::{Method, Request, Response};
 
-use crate::body::{DownloadBody, Upload, UploadBody, UploadStatus};
 use crate::config::Config;
 use crate::failed_keys::FailedKeys;
-use crate::headers;
+use crate::forward::Forwarding;
+use crate::hosts::HostName;
 use crate::keys::{API_KEY_HEADER, Client, KeyRing};
+use crate::limits::Limits;
 use crate::log;
 use crate::peer::Peer;
 use crate::reply::{self, Rejection, ReplyBody};
-use crate::routes::{self, Route};
-use crate::targets::Target;
+use crate::routes::{self, Destination, Route};
 use crate::upstream_client::{self, UpstreamClient};
-use crate::websocket;
 
 const HEALTH_PATH: &str = "/healthz";
 
@@ -36,23 +28,23 @@ pub struct Gateway {
     failed_keys: Option<Arc<FailedKeys>>,
     health_check: bool,
     routes: Vec<Route>,
-    max_body_bytes: u64,
-    upstream_timeout: Duration,
-    stream_idle_timeout: Duration,
+    limits: Limits,
     http: UpstreamClient,
 }
 
 impl Gateway {
     pub fn new(config: Config) -> Result<Self, String> {
-        let http =
-            upstream_client::build(&config.routes, config.upstream_ca.as_deref(), config.upstream_timeout())?;
+        let defaults = config.limits();
+        let of_routes = config.routes.iter().map(|route| route.limits.or(defaults));
+        let all_limits: Vec<Limits> = of_routes.chain([defaults]).collect();
+        let shortest_timeout =
+            all_limits.iter().map(|limits| limits.upstream_timeout).min().unwrap_or_default();
+        let http = upstream_client::build(&config.routes, config.upstream_ca.as_deref(), shortest_timeout)?;
         Ok(Self {
             http,
-            client_stall_limit: config.client_stall_limit(),
+            client_stall_limit: all_limits.iter().map(Limits::client_stall_limit).max().unwrap_or_default(),
             shutdown_timeout: config.shutdown_timeout(),
-            max_body_bytes: config.max_body_bytes,
-            upstream_timeout: config.upstream_timeout(),
-            stream_idle_timeout: config.stream_idle_timeout(),
+            limits: defaults,
             keys: KeyRing::new(config.keys, config.rate_limit),
             failed_keys: config.failed_key_limit.map(|limit| Arc::new(FailedKeys::new(limit))),
             health_check: config.health_check,
@@ -68,6 +60,11 @@ impl Gateway {
             old.change_limit(new.limit(), Instant::now());
             *new = old.clone();
         }
+        for route in &mut successor.routes {
+            if let Some(old) = self.routes.iter().find(|old| old.name() == route.name()) {
+                route.keep_rate_limit_state_of(old, Instant::now());
+            }
+        }
         Ok(successor)
     }
 
@@ -79,11 +76,12 @@ impl Gateway {
         let client_name = caller.as_ref().ok().map(|client| client.name.as_str());
 
         let origin = request.headers().get(ORIGIN).cloned();
-        let cors = self.route_for(uri.path()).ok().and_then(|route| route.cors.as_ref());
+        let route = self.route_for(&request);
+        let cors = route.ok().and_then(|route| route.cors.as_ref());
 
         let answer = match cors.and_then(|policy| policy.answer_preflight(&request)) {
             Some(preflight) => Ok(preflight),
-            None => self.answer(request, caller, peer).await,
+            None => self.answer(request, route, caller, peer).await,
         };
         let mut response = answer.unwrap_or_else(Rejection::into_response);
         if let Some(policy) = cors {
@@ -129,6 +127,7 @@ impl Gateway {
     async fn answer(
         &self,
         request: Request<Incoming>,
+        route: Result<&Route, Rejection>,
         caller: Result<&Client, Rejection>,
         peer: Peer,
     ) -> Result<Response<ReplyBody>, Rejection> {
@@ -136,153 +135,47 @@ impl Gateway {
             return Ok(reply::healthy());
         }
         let client = caller?;
-        client.bucket.take(Instant::now()).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
+        let now = Instant::now();
+        client.bucket.take(now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         if !client.may_access(request.uri().path()) {
             return Err(Rejection::Forbidden);
         }
-        let route = self.route_for(request.uri().path())?;
-        if request.body().size_hint().lower() > self.max_body_bytes {
-            return Err(Rejection::BodyTooLarge);
+        let route = route?;
+        if let Some(bucket) = &route.bucket {
+            bucket.take(now).map_err(|retry_after| Rejection::RateLimited { retry_after })?;
         }
-        self.forward(request, route, peer).await
+        self.serve(request, route, peer).await
     }
 
-    fn route_for(&self, path: &str) -> Result<&Route, Rejection> {
-        if routes::has_dot_segment(path) {
-            return Err(Rejection::InvalidPath);
-        }
-        routes::find(&self.routes, path).ok_or(Rejection::NoRoute)
-    }
-
-    async fn forward(
+    async fn serve(
         &self,
-        mut request: Request<Incoming>,
+        request: Request<Incoming>,
         route: &Route,
         peer: Peer,
     ) -> Result<Response<ReplyBody>, Rejection> {
-        let upgrade = if route.websocket { websocket::requested_upgrade(&mut request) } else { None };
-        let (head, body) = request.into_parts();
-        let upload = Upload::new(body, self.max_body_bytes);
-        let deadline = tokio::time::Instant::now() + self.upstream_timeout;
-        let mut failure = Rejection::UpstreamFailed;
-        for target in route.targets.in_order_of_preference(Instant::now()) {
-            let Some(body) = upload.take_unread() else {
-                break;
-            };
-            let mut request = upstream_request(&head, body, route, target, peer)?;
-            if upgrade.is_some() {
-                websocket::announce_upgrade(request.headers_mut());
+        if route.maintenance {
+            return Err(Rejection::Maintenance);
+        }
+        let limits = route.limits.or(self.limits);
+        if request.body().size_hint().lower() > limits.max_body_bytes {
+            return Err(Rejection::BodyTooLarge);
+        }
+        let mut response = match &route.destination {
+            Destination::Reply(reply) => reply.to_response(),
+            Destination::Upstream(targets) => {
+                Forwarding { http: &self.http, route, targets, limits, peer }.run(request).await?
             }
-            match timeout_at(deadline, self.http.request(request)).await {
-                Ok(Ok(response)) => {
-                    return match blame_client(upload.status()) {
-                        Some(rejection) => Err(rejection),
-                        None => self.relay(response, route, upgrade),
-                    };
-                }
-                // Without a connection nothing was sent, so another target may get the request.
-                Ok(Err(error)) if error.is_connect() => {
-                    target.exclude(Instant::now());
-                    failure = report_unreachable(route, target, &error);
-                }
-                Ok(Err(error)) => return Err(blame_failure(upload.status(), route, &error)),
-                Err(_) => return Err(blame_timeout(upload.status())),
-            }
-        }
-        Err(failure)
-    }
-
-    fn relay(
-        &self,
-        response: Response<Incoming>,
-        route: &Route,
-        upgrade: Option<OnUpgrade>,
-    ) -> Result<Response<ReplyBody>, Rejection> {
-        if response.status() == StatusCode::SWITCHING_PROTOCOLS {
-            return upgrade
-                .and_then(|client| websocket::accept_upgrade(client, response))
-                .ok_or(Rejection::UpstreamFailed);
-        }
-        let idle_timeout = self.stream_idle_timeout;
-        let mut response = response
-            .map(|body| DownloadBody::new(body, idle_timeout, route.prefix.to_string()).boxed_unsync());
-        *response.version_mut() = Version::HTTP_11;
-        headers::remove_hop_by_hop(response.headers_mut());
-        let location = response.headers().get(LOCATION);
-        if let Some(location) = location.and_then(|location| route.client_location(location)) {
-            response.headers_mut().insert(LOCATION, location);
-        }
+        };
+        route.response_headers.apply(response.headers_mut());
         Ok(response)
     }
-}
 
-fn upstream_request(
-    head: &Parts,
-    body: UploadBody,
-    route: &Route,
-    target: &Target,
-    peer: Peer,
-) -> Result<Request<UploadBody>, Rejection> {
-    let mut request = Request::new(body);
-    *request.method_mut() = head.method.clone();
-    *request.uri_mut() = route.upstream_uri(&head.uri, target).map_err(|_| Rejection::InvalidPath)?;
-    *request.headers_mut() = head.headers.clone();
-    headers::prepare_for_upstream(request.headers_mut(), target.authority(), peer)
-        .map_err(|_| Rejection::UpstreamFailed)?;
-    if has_unknown_length(request.body()) {
-        headers::mark_as_chunked(request.headers_mut());
+    fn route_for(&self, request: &Request<Incoming>) -> Result<&Route, Rejection> {
+        let path = request.uri().path();
+        if routes::has_dot_segment(path) {
+            return Err(Rejection::InvalidPath);
+        }
+        let host = HostName::requested_by(request.uri(), request.headers());
+        routes::find(&self.routes, host.as_ref(), path).ok_or(Rejection::NoRoute)
     }
-    Ok(request)
-}
-
-fn has_unknown_length(body: &impl Body) -> bool {
-    !body.is_end_stream() && body.size_hint().exact().is_none()
-}
-
-/// A broken upload wins over whatever the upstream made of the partial request.
-fn blame_client(upload: UploadStatus) -> Option<Rejection> {
-    match upload {
-        UploadStatus::TooLarge => Some(Rejection::BodyTooLarge),
-        UploadStatus::ClientFailed => Some(Rejection::InvalidBody),
-        UploadStatus::WaitingForClient | UploadStatus::WaitingForUpstream => None,
-    }
-}
-
-fn blame_failure(upload: UploadStatus, route: &Route, error: &ForwardError) -> Rejection {
-    blame_client(upload).unwrap_or_else(|| {
-        log::problem(&format!("upstream failed on route {}: {}", route.prefix, describe(error)));
-        Rejection::UpstreamFailed
-    })
-}
-
-fn report_unreachable(route: &Route, target: &Target, error: &ForwardError) -> Rejection {
-    let (address, prefix) = (target.authority(), &route.prefix);
-    log::problem(&format!(
-        "upstream failed on route {prefix}: target {address} is unreachable: {}",
-        describe(error)
-    ));
-    if is_timeout(error) { Rejection::UpstreamTimedOut } else { Rejection::UpstreamFailed }
-}
-
-fn is_timeout(error: &(dyn Error + 'static)) -> bool {
-    causes(error)
-        .filter_map(|cause| cause.downcast_ref::<io::Error>())
-        .any(|cause| cause.kind() == io::ErrorKind::TimedOut)
-}
-
-fn blame_timeout(upload: UploadStatus) -> Rejection {
-    match upload {
-        UploadStatus::WaitingForClient => Rejection::ClientTooSlow,
-        _ => Rejection::UpstreamTimedOut,
-    }
-}
-
-/// The outer error only says "client error"; the cause is in its sources.
-fn describe(error: &(dyn Error + 'static)) -> String {
-    let messages: Vec<String> = causes(error).map(ToString::to_string).collect();
-    messages.join(": ")
-}
-
-fn causes<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn Error + 'static)> {
-    std::iter::successors(Some(error), |error| (**error).source())
 }

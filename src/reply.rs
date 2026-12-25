@@ -24,6 +24,7 @@ pub enum Rejection {
     RateLimited { retry_after: Duration },
     UpstreamFailed,
     UpstreamTimedOut,
+    Maintenance,
 }
 
 impl Rejection {
@@ -38,6 +39,7 @@ impl Rejection {
             Self::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::UpstreamFailed => StatusCode::BAD_GATEWAY,
             Self::UpstreamTimedOut => StatusCode::GATEWAY_TIMEOUT,
+            Self::Maintenance => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -53,6 +55,7 @@ impl Rejection {
             Self::RateLimited { .. } => r#"{"error":"rate limit exceeded"}"#,
             Self::UpstreamFailed => r#"{"error":"upstream is unreachable or misbehaving"}"#,
             Self::UpstreamTimedOut => r#"{"error":"upstream did not answer in time"}"#,
+            Self::Maintenance => r#"{"error":"this path is under maintenance"}"#,
         }
     }
 

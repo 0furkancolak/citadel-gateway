@@ -2,6 +2,9 @@
 
 use super::LISTEN_RULE;
 use crate::cors::{CREDENTIALS_RULE, ORIGIN_RULE};
+use crate::fixed_reply::REPLY_RULE;
+use crate::header_rules::HEADER_RULE;
+use crate::hosts::HOST_RULE;
 use crate::keys::HASH_RULE;
 use crate::rate_limit::RATE_RULE;
 use crate::routes::{PREFIX_RULE, TARGET_RULE};
@@ -20,6 +23,9 @@ const RULES: &[&str] = &[
     TARGET_RULE,
     ORIGIN_RULE,
     CREDENTIALS_RULE,
+    HOST_RULE,
+    HEADER_RULE,
+    REPLY_RULE,
 ];
 
 const FIELDS: &[&str] = &[
@@ -52,6 +58,16 @@ const FIELDS: &[&str] = &[
     "private_key",
     "upstream_ca",
     "watch_config",
+    "host",
+    "respond",
+    "status",
+    "body",
+    "content_type",
+    "maintenance",
+    "request_headers",
+    "response_headers",
+    "set",
+    "remove",
 ];
 
 /// TOML errors quote values and unknown names, and either may be a key pasted by mistake.

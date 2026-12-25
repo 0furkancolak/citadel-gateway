@@ -33,9 +33,9 @@ fn error_after_replacing(from: &str, to: &str) -> String {
 fn defaults_listen_on_loopback() {
     let config = parse(&valid()).unwrap();
     assert!(config.listen.ip().is_loopback());
-    assert_eq!(config.max_body_bytes, 1024 * 1024);
-    assert_eq!(config.upstream_timeout(), Duration::from_secs(10));
-    assert_eq!(config.stream_idle_timeout(), Duration::from_secs(60));
+    assert_eq!(config.limits().max_body_bytes, 1024 * 1024);
+    assert_eq!(config.limits().upstream_timeout, Duration::from_secs(10));
+    assert_eq!(config.limits().stream_idle_timeout, Duration::from_secs(60));
     assert_eq!(config.max_connections(), 1024);
 }
 
@@ -239,4 +239,29 @@ fn cors_mistakes_are_explained() {
     assert!(message.contains(CREDENTIALS_RULE), "{message}");
     let message = with_cors("{ allowed_origins = [\"app.example\"] }").unwrap_err();
     assert!(message.contains(ORIGIN_RULE) && !message.contains("\"app.example"), "{message}");
+}
+
+#[test]
+fn the_same_prefix_may_be_used_once_per_host() {
+    let route = |host: &str| {
+        format!("[[routes]]\nhost = \"{host}\"\nprefix = \"/users\"\nrespond = {{ status = 200 }}\n")
+    };
+    parse(&(valid() + &route("a.example") + &route("b.example"))).unwrap();
+    let message = parse(&(valid() + &route("a.example") + &route("A.example"))).unwrap_err();
+    assert!(message.contains("duplicate route prefix"), "{message}");
+}
+
+#[test]
+fn header_values_are_never_echoed() {
+    let prefix = "prefix = \"/users\"";
+    for rules in [
+        "{ set = { Host = \"SECRET\" } }",
+        "{ set = { X-A = \"SECRET\\n\" } }",
+        "{ set = { X-A = [\"SECRET\"] } }",
+        "{ remove = [\"SECRET \"] }",
+    ] {
+        let message = error_after_replacing(prefix, &format!("{prefix}\nrequest_headers = {rules}"));
+        assert!(!message.contains("SECRET"), "{message}");
+        assert!(message.starts_with("line 12, `request_headers`"), "{message}");
+    }
 }
