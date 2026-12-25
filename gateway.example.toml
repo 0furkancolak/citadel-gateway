@@ -1,0 +1,110 @@
+# Yalnızca rate_limit, keys ve routes zorunludur. Diğer satırlar isteğe bağlıdır.
+# Dosya yolları bu dosyanın bulunduğu klasöre göre yazılır.
+
+# Varsayılan: 127.0.0.1:8080
+listen = "127.0.0.1:8080"
+# HTTPS ile dinler. Dosyalar yenilenince program kapanmadan yeniden okunur.
+# tls = { certificate = "sertifika.pem", private_key = "anahtar.pem" }
+# Aynı anda açık bağlantı sayısı. Varsayılan: 1024
+max_connections = 1024
+# İstek gövdesi sınırı. Varsayılan: 1 MiB
+max_body_bytes = 1048576
+# İsteğin iletilmesinden yanıt başlıklarına kadar geçen süre. Varsayılan: 10 sn
+upstream_timeout_ms = 10000
+# Akan yanıtta izin verilen en uzun sessizlik. Varsayılan: 60 sn
+stream_idle_timeout_ms = 60000
+# Kapanırken süren isteklere tanınan süre. Varsayılan: 10 sn
+shutdown_timeout_ms = 10000
+
+# Bu dosya değişince kendiliğinden yeniden okunur. Varsayılan: false (SIGHUP beklenir)
+# watch_config = true
+# Erişim günlüğü: "text" veya "json". Varsayılan: "text"
+# access_log = "json"
+# Prometheus ölçümleri ve `monitor` komutu için ayrı adres. Yalnızca bu makineden açılabilir.
+metrics_listen = "127.0.0.1:9464"
+# Önbellek kullanan bütün yolların toplam sınırı. Varsayılan: 16 MiB
+# cache_max_bytes = 16777216
+# https servisleri için sistemdekilere ek kök sertifikalar.
+# upstream_ca = "kok-sertifika.pem"
+
+# Anahtarsız GET /healthz isteğine 200 döner. Varsayılan: true
+health_check = true
+
+# Bir adresten (IPv6'da /64 ağından) gelen yanlış anahtarları sınırlar. Yazılmazsa kapalıdır.
+# Sınır dolunca o adresten gelen doğru anahtarlar da bekler. Önünde başka bir vekil sunucu
+# varsa trusted_proxies de yazılmalıdır, yoksa bütün istemciler tek adresten görünür.
+failed_key_limit = { requests_per_second = 0.1, burst = 10 }
+
+# Bağlanabilecek ve bağlanamayacak adresler. denied_ips önceliklidir.
+# allowed_ips = ["127.0.0.1", "10.0.0.0/8"]
+# denied_ips = ["10.0.0.13"]
+# Önünüzdeki vekil sunucular. X-Forwarded-For yalnızca bunlardan gelirse dikkate alınır.
+# trusted_proxies = ["10.0.0.2"]
+
+# Kotalı anahtarların kullanımı burada tutulur. Kota varsa zorunludur.
+# usage_file = "kullanim.toml"
+
+# Her anahtar için ayrı ayrı uygulanır.
+[rate_limit]
+requests_per_second = 5
+burst = 10
+
+[[keys]]
+name = "ornek"
+# "ornek-anahtar-gercekte-kullanmayin" metninin özeti. Kendi anahtarınız: citadel-gateway new-key <ad>
+sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
+
+# İsteğe bağlı: anahtar yalnızca bu yolları kullanabilir. Yazılmazsa bütün yollar açıktır.
+# allowed_prefixes = ["/users", "/api/files/ortak"]
+# İsteğe bağlı: yalnızca bu anahtar için hız sınırı.
+# rate_limit = { requests_per_second = 50, burst = 100 }
+# İsteğe bağlı: anahtarın çalıştığı son gün (UTC).
+# valid_until = 2030-12-31
+# İsteğe bağlı: günlük ve aylık istek kotası (UTC). usage_file gerektirir.
+# quota = { per_day = 1000, per_month = 20000 }
+
+[[routes]]
+prefix = "/users"
+# Birden çok hedef sırayla kullanılır, weight payı belirler. Tek hedef için:
+# upstream = "http://127.0.0.1:9001"
+upstreams = ["http://127.0.0.1:9001", { url = "http://127.0.0.1:9003", weight = 2 }]
+# İsteğe bağlı: hedefler düzenli yoklanır, üst üste 3 başarısız yoklamada hedef sona bırakılır.
+# health_path = "/health"
+# health_interval_ms = 10000
+# health_threshold = 3
+# İsteğe bağlı: gövdesiz GET, HEAD ve OPTIONS istekleri aynı hedefte yeniden denenir (en çok 5).
+# retries = 2
+# İsteğe bağlı: üst üste 5 hatadan sonra hedefe 10 saniye istek gönderilmez.
+# circuit_breaker = { failures = 5, open_ms = 10000 }
+# İsteğe bağlı: tarayıcıdaki sayfaların bu yolu kullanabilmesi için.
+# cors = { allowed_origins = ["https://app.example"], allow_credentials = false }
+# İsteğe bağlı: WebSocket bağlantılarına izin verir. Varsayılan: false
+# websocket = true
+
+[[routes]]
+prefix = "/api/files"
+upstream = "http://127.0.0.1:9002"
+# /api/files/a.txt yukarı sunucuya /a.txt olarak gider.
+strip_prefix = true
+# İsteğe bağlı: servisin izin verdiği yanıtlar bellekte tutulur.
+# cache = true
+# İsteğe bağlı: bu yola özel sınırlar. rate_limit bütün anahtarların toplamına uygulanır.
+# rate_limit = { requests_per_second = 100, burst = 200 }
+# max_body_bytes = 10485760
+# upstream_timeout_ms = 30000
+# stream_idle_timeout_ms = 120000
+# İsteğe bağlı: servise giden ve istemciye dönen başlıklar.
+# request_headers = { set = { X-Kaynak = "citadel" }, remove = ["Cookie"] }
+# response_headers = { set = { X-Frame-Options = "DENY" }, remove = ["Server"] }
+
+# Yalnızca bu alan adına gelen istekler için, servissiz sabit yanıt:
+# [[routes]]
+# host = "durum.example"
+# prefix = "/"
+# respond = { status = 200, body = "Her şey yolunda", content_type = "text/plain; charset=utf-8" }
+
+# Bakımdaki yol, servise gitmeden 503 döner:
+# [[routes]]
+# prefix = "/raporlar"
+# upstream = "http://127.0.0.1:9004"
+# maintenance = true

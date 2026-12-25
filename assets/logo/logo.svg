@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Castle gate with two towers and a half-raised portcullis">
+  <!-- Every edge sits on a multiple of 32, so it stays sharp at 32 pixels -->
+  <rect width="1024" height="1024" rx="216" fill="#17615c"/>
+  <!-- Portcullis, raised far enough to let a request through; the wall covers its upper corners -->
+  <path fill="#f2a33a" d="
+    M416 448h64v256l-32 48-32-48z
+    M544 448h64v256l-32 48-32-48z
+    M352 544h320v32h-320z
+    M352 640h320v32h-320z"/>
+  <!-- Two towers and the wall between them, with the gate and the arrow slits cut out -->
+  <path fill="#fbf3e0" fill-rule="evenodd" d="
+    M128 192h64v64h64v-64h64v192h64v-64h64v64h128v-64h64v64h64v-192h64v64h64v-64h64v640h-768z
+    M352 832h320v-208a160 160 0 0 0-320 0z
+    M192 416h64v128h-64z
+    M768 416h64v128h-64z"/>
+</svg>

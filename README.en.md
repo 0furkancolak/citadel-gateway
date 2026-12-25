@@ -1,0 +1,101 @@
+<p align="center"><img src="assets/logo/logo.svg" width="128" alt="citadel-gateway logo"></p>
+
+# citadel-gateway
+
+[Türkçe](README.md)
+
+A small gateway that stands in front of your HTTP services. It checks the API key of a request, applies rate limits and forwards the request to the right service by its path. One program, one TOML file, no database.
+
+What it can do:
+
+- Routes by path prefix and host name, with several weighted targets per route, health checks, retries and a circuit breaker
+- API keys stored as SHA-256 hashes, with allowed paths, an expiry date, and daily or monthly quotas
+- Rate limits per key and per route, address allow and deny lists
+- HTTPS on the listening side and towards services; renewed certificate files are picked up while running
+- WebSocket, CORS, header rules, fixed replies, maintenance mode and a small response cache
+- Text or JSON access log, Prometheus metrics and a live terminal screen
+- Reload on `SIGHUP`, or whenever the config file changes
+
+Bodies are streamed, never collected in memory, except responses that go into the cache.
+
+## Install
+
+**From a package.** Download the file for your system from the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page. There are packages for macOS on Apple Silicon (`.zip`) and for Linux on x86_64 (`.tar.gz`, needs glibc 2.35 or newer, such as Ubuntu 22.04). On Linux:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf citadel-gateway-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
+./citadel-gateway --version
+```
+
+If macOS refuses to open the program because the package is not signed by a known developer, check the checksum first and then run `xattr -d com.apple.quarantine citadel-gateway`.
+
+**From source.** You need the current stable Rust and a C compiler:
+
+```sh
+cargo build --release
+```
+
+The program is then at `target/release/citadel-gateway`. The examples below assume that you are in the folder of the program and that `gateway.example.toml` is there too.
+
+## Try it
+
+```sh
+mkdir -p site
+echo hello > site/a.txt
+python3 -m http.server 9002 --bind 127.0.0.1 -d site &
+./citadel-gateway gateway.example.toml &
+curl -i -H 'X-API-Key: ornek-anahtar-gercekte-kullanmayin' http://127.0.0.1:8080/api/files/a.txt
+```
+
+The key above is a public example. Make your own:
+
+```sh
+./citadel-gateway new-key mobile
+```
+
+This shows the key once and prints the `[[keys]]` entry for the config. A complete config can be this short:
+
+```toml
+[rate_limit]
+requests_per_second = 5
+burst = 10
+
+[[keys]]
+name = "mobile"
+sha256 = "8870895223703bb755483b5051e73d32cd9d64a35691a1c71fc5425341b61239"
+
+[[routes]]
+prefix = "/api/files"
+upstream = "http://127.0.0.1:9002"
+strip_prefix = true
+```
+
+Other commands:
+
+| Command | What it does |
+| --- | --- |
+| `check <config.toml>` | Explains what is wrong with a config, without listening |
+| `routes <config.toml>` | Shows which path goes where |
+| `hash-key` | Reads a key from standard input and prints its hash |
+| `monitor <address>` | Watches a running gateway through its `metrics_listen` address |
+
+Every setting is in [gateway.example.toml](gateway.example.toml), with comments in Turkish.
+
+## Limits
+
+- Only HTTP/1.1. No HTTP/2, HTTP/3 or gRPC.
+- It does not get certificates; another tool has to renew the files.
+- Without `tls`, keys travel in the clear. It listens on `127.0.0.1` unless told otherwise.
+- Rate limits, cache and metrics live in memory and are not shared between copies of the program.
+- A crash can lose the quota counts of about the last second.
+- A request that was already sent is repeated only at the same target, and only if it is safe to repeat.
+- Hashes are unsalted SHA-256: good for long random keys, not for guessable passwords.
+- It has not been run on macOS yet; only the Rust code was checked for that system.
+
+The [Turkish README](README.md) has the full list and describes every step a request takes.
+
+## License
+
+[MIT](LICENSE). The licenses of the libraries inside the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
