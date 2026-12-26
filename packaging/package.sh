@@ -59,7 +59,9 @@ fi
 
 rm -rf "dist/$folder"
 mkdir -p "dist/$folder"
-cp "$binary" LICENSE THIRD_PARTY_LICENSES.txt README.md README.en.md CHANGELOG.md "dist/$folder/"
+cp "$binary" LICENSE THIRD_PARTY_LICENSES.txt README*.md CHANGELOG.md "dist/$folder/"
+mkdir -p "dist/$folder/docs"
+cp docs/usage*.md docs/ekran*.png "dist/$folder/docs/"
 # The README files show the logo and tell the reader to start from the example config.
 cp gateway.example.toml SECURITY.md "dist/$folder/"
 mkdir -p "dist/$folder/assets/logo"
