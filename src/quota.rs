@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::num::NonZeroU64;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -18,8 +17,6 @@ use crate::log;
 mod tests;
 
 pub const QUOTA_RULE: &str = "quota needs `per_day`, `per_month` or both";
-
-const OWNER_ONLY: u32 = 0o600;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(try_from = "QuotaConfig")]
@@ -177,11 +174,36 @@ fn replace_file(path: &Path, text: &str) -> io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".new");
     let temporary = PathBuf::from(temporary);
-    let mut file =
-        OpenOptions::new().write(true).create(true).truncate(true).mode(OWNER_ONLY).open(&temporary)?;
+    let mut file = create_private_file(&temporary)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     fs::rename(&temporary, path)?;
+    save_rename(path)
+}
+
+#[cfg(unix)]
+fn create_private_file(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const OWNER_ONLY: u32 = 0o600;
+    OpenOptions::new().write(true).create(true).truncate(true).mode(OWNER_ONLY).open(path)
+}
+
+/// Windows gives a new file the permissions of its folder.
+#[cfg(windows)]
+fn create_private_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create(true).truncate(true).open(path)
+}
+
+/// A rename is on the disk only when its directory is.
+#[cfg(unix)]
+fn save_rename(path: &Path) -> io::Result<()> {
     let directory = path.parent().filter(|directory| !directory.as_os_str().is_empty());
     File::open(directory.unwrap_or(Path::new(".")))?.sync_all()
+}
+
+/// Windows cannot flush a directory. NTFS keeps a journal, so a crash leaves the old or the new name.
+#[cfg(windows)]
+fn save_rename(_path: &Path) -> io::Result<()> {
+    Ok(())
 }

@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod platform;
+
 pub const KEY: &str = "e2e-first-key-not-a-real-secret";
 pub const OTHER_KEY: &str = "e2e-second-key-not-a-real-secret";
 const KEY_SHA256: &str = "cc3221459479cf036f9d8fe908f4ab7451702b30cff77262235c2a571b674832";
@@ -130,7 +134,8 @@ impl Gateway {
 
     /// Starts a command that runs the gateway with the config path as its last argument.
     pub fn start_through(mut command: Command, toml: &str) -> Self {
-        let config = TempFile::new(toml);
+        let config = TempFile::new(&platform::reloadable(toml));
+        platform::prepare(&mut command);
         let mut process =
             command.arg(&config.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let output = Arc::new(Mutex::new(String::new()));
@@ -149,13 +154,15 @@ impl Gateway {
     }
 
     pub fn terminate(&self) {
-        self.signal("-TERM");
+        platform::terminate(self.process.id());
     }
 
+    #[cfg(unix)]
     pub fn signal(&self, signal: &str) {
-        assert!(Command::new("kill").args([signal, &self.process_id()]).status().unwrap().success());
+        platform::signal(self.process.id(), signal);
     }
 
+    #[cfg(unix)]
     pub fn process_id(&self) -> String {
         self.process.id().to_string()
     }
@@ -165,7 +172,7 @@ impl Gateway {
         let count = || self.output().matches(outcome).count();
         let before = count();
         self.rewrite_config(toml);
-        self.signal("-HUP");
+        platform::ask_for_reload(self.process.id());
         wait_until(outcome, || count() > before);
     }
 
@@ -194,7 +201,7 @@ impl Gateway {
 
     /// Replaces the config file without telling the gateway.
     pub fn rewrite_config(&self, toml: &str) {
-        fs::write(&self.config.0, toml).unwrap();
+        fs::write(&self.config.0, platform::reloadable(toml)).unwrap();
     }
 
     pub fn get(&self, path: &str, key: &str) -> Reply {

@@ -36,7 +36,7 @@ Bu dosyalar ve değerler repoya konmaz. İmzalama ve Apple onayı 25.12.2026'da 
    python3 packaging/licenses.py
    ```
 3. Actions → Release → Run workflow ile paketleri etiketsiz deneyebilirsiniz.
-4. `v0.1.0` gibi, sürümle aynı adı taşıyan bir etiket gönderdiğinizde `Release` işi testleri macOS ve Linux'ta çalıştırır, paketleri ve `SHA256SUMS` dosyasını bir taslak sürüme ekler. Taslağı yalnızca siz görürsünüz ve elle yayınlarsınız.
+4. `v0.1.0` gibi, sürümle aynı adı taşıyan bir etiket gönderdiğinizde `Release` işi testleri macOS, Linux ve Windows'ta çalıştırır, paketleri ve `SHA256SUMS` dosyasını bir taslak sürüme ekler. Taslağı yalnızca siz görürsünüz ve elle yayınlarsınız.
 
 Linux paketi, eski dağıtımlarda da çalışması için `ubuntu-22.04` üzerinde derlenir. GitHub bu sistemi Nisan 2027'de kaldıracağını duyurdu. O tarihten önce `release.yml` içindeki adı `ubuntu-24.04` yapabilirsiniz; README'deki glibc sürümü de 2.39 olur.
 

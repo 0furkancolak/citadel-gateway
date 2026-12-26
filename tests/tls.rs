@@ -44,8 +44,8 @@ impl Identity {
     }
 
     fn setting(&self) -> String {
-        let (certificate, key) = (self.certificate.0.display(), self.private_key.0.display());
-        format!("tls = {{ certificate = \"{certificate}\", private_key = \"{key}\" }}\n")
+        let (certificate, key) = (&self.certificate.0, &self.private_key.0);
+        format!("tls = {{ certificate = {certificate:?}, private_key = {key:?} }}\n")
     }
 }
 

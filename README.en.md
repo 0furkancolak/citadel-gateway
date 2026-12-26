@@ -14,18 +14,31 @@ What it can do:
 - HTTPS on the listening side and towards services; renewed certificate files are picked up while running
 - WebSocket, CORS, header rules, fixed replies, maintenance mode and a small response cache
 - Text or JSON access log, Prometheus metrics and a live terminal screen
-- Reload on `SIGHUP`, or whenever the config file changes
+- Reload on `SIGHUP` (not on Windows), or whenever the config file changes (`watch_config = true`)
 
 Bodies are streamed, never collected in memory, except responses that go into the cache.
 
 ## Install
 
-**From a package.** Download the file for your system from the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page. There are packages for macOS on Apple Silicon (`.zip`) and for Linux on x86_64 (`.tar.gz`, needs glibc 2.35 or newer, such as Ubuntu 22.04). On Linux:
+**macOS and Linux**, with [Homebrew](https://brew.sh). The Mac package runs on Apple Silicon and Intel:
+
+```sh
+brew install 0furkancolak/tap/citadel-gateway
+```
+
+**Windows**, with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
+scoop install citadel-gateway
+```
+
+**From a package.** Download the file for your system from the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page. There are packages for macOS on Apple Silicon and Intel and for Windows on x86_64 (`.zip`), and for Linux on x86_64 (`.tar.gz`, needs glibc 2.35 or newer, such as Ubuntu 22.04). On Linux:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf citadel-gateway-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
+tar -xzf citadel-gateway-0.1.1-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.1.1-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
@@ -33,12 +46,12 @@ On macOS:
 
 ```sh
 shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-0.1.0-aarch64-apple-darwin.zip
-cd citadel-gateway-0.1.0-aarch64-apple-darwin
+unzip citadel-gateway-0.1.1-universal-apple-darwin.zip
+cd citadel-gateway-0.1.1-universal-apple-darwin
 ./citadel-gateway --version
 ```
 
-If macOS refuses to open the program because the package is not signed by a known developer, and the checksum was right, run `xattr -d com.apple.quarantine citadel-gateway`.
+The Mac package is signed and approved by Apple. Its Intel half was tried with Rosetta, not on a real Intel Mac. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
 To call it by name from any folder, copy it to `~/.local/bin`. That folder is not in `PATH` on macOS; this line in `~/.zshrc` adds it: `export PATH="$HOME/.local/bin:$PATH"`
 
@@ -103,6 +116,8 @@ Every setting is in [gateway.example.toml](gateway.example.toml), with comments 
 - A crash can lose the quota counts of about the last second.
 - A request that was already sent is repeated only at the same target, and only if it is safe to repeat.
 - Hashes are unsalted SHA-256: good for long random keys, not for guessable passwords.
+- On Windows the tests run on a Windows Server 2022 machine of GitHub, but nobody has used it by hand. There is no `SIGHUP`; `watch_config = true` rereads the config instead. Ctrl+C and Ctrl+Break stop the program after the running requests, and so does closing the window, but Windows ends the program about 5 seconds after that. The tests use Ctrl+Break; Ctrl+C, closing the window and the `monitor` screen were not tried there. It does not install itself as a Windows service.
+- The quota file is readable only by its owner on Linux and macOS. On Windows it gets the permissions of its folder; it holds key names and counts, never a key.
 - On macOS it was tried only on macOS 27.3, Apple M4, built from source and with local services: commands, error answers, streaming, WebSocket, CORS, rereading the config and the certificate, the quota file, shutdown, IPv6 and the `monitor` screen. The release package, a real terminal window, a public https service, running under launchd and long load were not tried.
 - A request can use two open files (client and service connection). On macOS the program raises its limit of open files to fit `max_connections`; on Linux you may have to raise it yourself (`ulimit -n`).
 - On macOS, `monitor` does not open when its standard input is not a terminal.

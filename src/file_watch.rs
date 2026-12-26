@@ -1,7 +1,7 @@
 //! Notices changed files by looking at them regularly, which works the same on every system.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -17,7 +17,7 @@ pub struct FileWatch {
 /// Differs after a write as well as after a rename onto the same path.
 #[derive(Clone, PartialEq, Eq)]
 struct Stamp {
-    inode: u64,
+    file_number: u64,
     bytes: u64,
     modified: Option<SystemTime>,
 }
@@ -52,5 +52,17 @@ fn stamps_of(files: &[PathBuf]) -> Vec<Option<Stamp>> {
 
 fn stamp_of(path: &Path) -> Option<Stamp> {
     let metadata = fs::metadata(path).ok()?;
-    Some(Stamp { inode: metadata.ino(), bytes: metadata.len(), modified: metadata.modified().ok() })
+    let file_number = file_number(path, &metadata).ok()?;
+    Some(Stamp { file_number, bytes: metadata.len(), modified: metadata.modified().ok() })
+}
+
+#[cfg(unix)]
+fn file_number(_path: &Path, metadata: &fs::Metadata) -> io::Result<u64> {
+    Ok(std::os::unix::fs::MetadataExt::ino(metadata))
+}
+
+#[cfg(windows)]
+fn file_number(path: &Path, _metadata: &fs::Metadata) -> io::Result<u64> {
+    let file = winapi_util::Handle::from_path_any(path)?;
+    Ok(winapi_util::file::information(file)?.file_index())
 }

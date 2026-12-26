@@ -251,16 +251,21 @@ fn a_head_just_above_the_limit_gets_431_even_if_the_client_stops_sending() {
     }
 }
 
+#[cfg(unix)]
+const STOP_REQUESTS: [fn(&Gateway); 2] = [|gateway| gateway.signal("-INT"), Gateway::terminate];
+#[cfg(windows)]
+const STOP_REQUESTS: [fn(&Gateway); 1] = [Gateway::terminate];
+
 #[test]
 fn a_second_signal_skips_the_wait_for_running_requests() {
-    for second in ["-INT", "-TERM"] {
+    for stop_again in STOP_REQUESTS {
         let (upstream, _closed) = stalling_upstream("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n");
         let mut gateway = Gateway::start(Settings::default(), upstream);
         let _client = start_request(&gateway, &get_request("/up", KEY));
         gateway.wait_for_output("200 GET /up");
-        gateway.signal("-INT");
+        STOP_REQUESTS[0](&gateway);
         gateway.wait_for_output("shutting down");
-        gateway.signal(second);
+        stop_again(&gateway);
         assert!(gateway.wait_for_exit().success());
         gateway.wait_for_output("second signal");
     }

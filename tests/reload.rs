@@ -1,4 +1,4 @@
-//! Rereading the config on SIGHUP.
+//! Rereading the config on SIGHUP, or on Windows when its file changes.
 
 #[allow(dead_code, reason = "each test binary uses a different part of the helpers")]
 mod support;

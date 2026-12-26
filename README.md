@@ -8,12 +8,25 @@ HTTP servislerinin önünde duran küçük bir ağ geçidi. Gelen isteğin API a
 
 ## Kurulum
 
-**Paketten:** [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasından sisteminize uygun dosyayı indirebilirsiniz. Apple Silicon Mac için `.zip`, x86_64 Linux için `.tar.gz` vardır. Linux paketi glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04). Linux'ta:
+**macOS ve Linux**, [Homebrew](https://brew.sh) ile. Mac paketi Apple Silicon ve Intel işlemcide çalışır:
+
+```sh
+brew install 0furkancolak/tap/citadel-gateway
+```
+
+**Windows**, [Scoop](https://scoop.sh) ile:
+
+```powershell
+scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
+scoop install citadel-gateway
+```
+
+**Paketten:** [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasından sisteminize uygun dosyayı indirebilirsiniz. Mac (Apple Silicon ve Intel) ile x86_64 Windows için `.zip`, x86_64 Linux için `.tar.gz` vardır. Linux paketi glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04). Linux'ta:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf citadel-gateway-0.1.0-x86_64-unknown-linux-gnu.tar.gz
-cd citadel-gateway-0.1.0-x86_64-unknown-linux-gnu
+tar -xzf citadel-gateway-0.1.1-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.1.1-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
@@ -21,12 +34,12 @@ Mac'te:
 
 ```sh
 shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-0.1.0-aarch64-apple-darwin.zip
-cd citadel-gateway-0.1.0-aarch64-apple-darwin
+unzip citadel-gateway-0.1.1-universal-apple-darwin.zip
+cd citadel-gateway-0.1.1-universal-apple-darwin
 ./citadel-gateway --version
 ```
 
-Paket tanınan bir geliştirici tarafından imzalanmamışsa macOS programı açmayabilir. Sağlama toplamı doğruysa `xattr -d com.apple.quarantine citadel-gateway` komutunu çalıştırabilirsiniz.
+Mac paketi imzalı ve Apple onaylıdır. Intel tarafı Rosetta ile denendi, gerçek bir Intel Mac'te denenmedi. Windows paketi imzasızdır, elle indirilirse Windows ilk açılışta uyarır.
 
 Programı her klasörden adıyla çağırmak isterseniz `~/.local/bin` klasörüne kopyalayabilirsiniz. Bu klasör macOS'ta `PATH` içinde değildir, `~/.zshrc` dosyasına şu satırı ekleyebilirsiniz: `export PATH="$HOME/.local/bin:$PATH"`
 
@@ -150,7 +163,9 @@ kill -HUP "$(pgrep -x citadel-gateway)"
 
 Yeni ayar geçerliyse `config reloaded` yazılır. Bozuksa hata yazılır ve eski ayar sürer. Açık bağlantılar kopmaz, süren istekler başladıkları ayarla biter ve hız sınırı sayaçları sıfırlanmaz. `listen`, `max_connections`, `metrics_listen` ve TLS'in açık olup olmadığı yalnızca yeniden başlatınca değişir. `watch_config = true` yazılırsa dosya değişince ayar kendiliğinden okunur. Program bir terminalde çalışıyorsa terminal penceresi kapanınca o da kapanır.
 
-Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır. İkinci bir sinyal bu süreyi beklemeden kapatır.
+Windows'ta `SIGHUP` yoktur. Ayarı kapatmadan yeniden okutmak için `watch_config = true` yazabilirsiniz.
+
+Ctrl-C veya `SIGTERM` gelince yeni bağlantı alınmaz, süren isteklere `shutdown_timeout_ms` kadar süre tanınır ve program kapanır. İkinci bir sinyal bu süreyi beklemeden kapatır. Windows'ta aynı işi Ctrl+C ve Ctrl+Break yapar. Orada pencere kapanınca program yine süren istekleri bekler, ama Windows yaklaşık 5 saniye sonra onu zorla kapatır.
 
 Çıkış kodları: 0 başarılı, 1 çalışma veya yapılandırma hatası, 2 yanlış kullanım. Sürümü `--version` ile görebilirsiniz.
 
@@ -232,6 +247,8 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 
 ## Sınırlar
 
+- Windows'ta testler GitHub'ın Windows Server 2022 makinesinde koşar, elle kullanılmadı. Testler programı Ctrl+Break ile durdurur; Ctrl+C, pencerenin kapanması ve `monitor` ekranı orada denenmedi. Windows hizmeti olarak kurulmaz.
+- Kota dosyası Linux ve macOS'ta yalnızca sahibine açıktır. Windows'ta bulunduğu klasörün izinlerini alır; dosyada anahtar adları ve sayılar durur, anahtarın kendisi durmaz.
 - macOS'ta yalnızca macOS 27.3, Apple M4 üzerinde, kaynaktan derlenip yerel servislerle denendi: komutlar, hata yanıtları, akış, WebSocket, CORS, ayarın ve sertifikanın yeniden okunması, kota dosyası, kapanma, IPv6 ve `monitor` ekranı. Hazır paket, gerçek bir terminal penceresi, herkese açık bir https servis, launchd ile sürekli çalıştırma ve uzun süreli yük denenmedi.
 - Her istek iki açık dosya kullanabilir (istemci ve servis bağlantısı). macOS'ta program açık dosya sınırını `max_connections` değerine göre kendisi yükseltir, Linux'ta sınırı (`ulimit -n`) sizin ayarlamanız gerekebilir.
 - macOS'ta `monitor` standart girdisi bir terminal değilse (`< /dev/null` gibi) açılmaz.

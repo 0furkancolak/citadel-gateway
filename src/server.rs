@@ -77,6 +77,7 @@ async fn serve(config_path: &Path, config: Config) -> Result<(), String> {
             }
             _ = file_work.tick() => do_file_work(&gateway),
             demand = signals.next() => match demand {
+                #[cfg(unix)]
                 Demand::ReloadConfig => gateway.reload(),
                 Demand::Stop => break,
             },
