@@ -33,12 +33,14 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install citadel-gateway
 ```
 
+Installers are on [the page of the latest release](https://github.com/0furkancolak/citadel-gateway/releases/latest): `-setup.exe` for Windows, `.deb` for Debian and Ubuntu. The Windows file is not signed, so Windows warns when it is opened.
+
 **From a package.** Download the file for your system from the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page. There are packages for macOS on Apple Silicon and Intel and for Windows on x86_64 (`.zip`), and for Linux on x86_64 (`.tar.gz`, needs glibc 2.35 or newer, such as Ubuntu 22.04). On Linux:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf citadel-gateway-0.1.1-x86_64-unknown-linux-gnu.tar.gz
-cd citadel-gateway-0.1.1-x86_64-unknown-linux-gnu
+tar -xzf citadel-gateway-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.2.0-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
@@ -46,8 +48,8 @@ On macOS:
 
 ```sh
 shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-0.1.1-universal-apple-darwin.zip
-cd citadel-gateway-0.1.1-universal-apple-darwin
+unzip citadel-gateway-0.2.0-universal-apple-darwin.zip
+cd citadel-gateway-0.2.0-universal-apple-darwin
 ./citadel-gateway --version
 ```
 
@@ -127,4 +129,4 @@ The [Turkish README](README.md) has the full list and describes every step a req
 
 ## License
 
-[MIT](LICENSE). The licenses of the libraries inside the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+[Apache-2.0](LICENSE). The licenses of the libraries inside the program are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).

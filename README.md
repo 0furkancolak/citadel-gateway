@@ -21,12 +21,14 @@ scoop bucket add 0furkancolak https://github.com/0furkancolak/scoop-bucket
 scoop install citadel-gateway
 ```
 
+Kurulum dosyaları [son sürümün sayfasında](https://github.com/0furkancolak/citadel-gateway/releases/latest): Windows için `-setup.exe`, Debian ve Ubuntu için `.deb`. Windows dosyası imzasız olduğu için ilk açılışta uyarı çıkar.
+
 **Paketten:** [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasından sisteminize uygun dosyayı indirebilirsiniz. Mac (Apple Silicon ve Intel) ile x86_64 Windows için `.zip`, x86_64 Linux için `.tar.gz` vardır. Linux paketi glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04). Linux'ta:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf citadel-gateway-0.1.1-x86_64-unknown-linux-gnu.tar.gz
-cd citadel-gateway-0.1.1-x86_64-unknown-linux-gnu
+tar -xzf citadel-gateway-0.2.0-x86_64-unknown-linux-gnu.tar.gz
+cd citadel-gateway-0.2.0-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
@@ -34,8 +36,8 @@ Mac'te:
 
 ```sh
 shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-0.1.1-universal-apple-darwin.zip
-cd citadel-gateway-0.1.1-universal-apple-darwin
+unzip citadel-gateway-0.2.0-universal-apple-darwin.zip
+cd citadel-gateway-0.2.0-universal-apple-darwin
 ./citadel-gateway --version
 ```
 
@@ -282,4 +284,4 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 
 ## Lisans
 
-[MIT](LICENSE). Programın içindeki kitaplıkların lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır. Güvenlik açıklarını [SECURITY.md](SECURITY.md) dosyasındaki yolla bildirebilirsiniz.
+[Apache-2.0](LICENSE). Programın içindeki kitaplıkların lisansları [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) dosyasındadır. Güvenlik açıklarını [SECURITY.md](SECURITY.md) dosyasındaki yolla bildirebilirsiniz.
