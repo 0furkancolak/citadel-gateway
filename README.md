@@ -249,7 +249,7 @@ Hepsi [gateway.example.toml](gateway.example.toml) dosyasında örnekleriyle bul
 
 - Windows'ta testler GitHub'ın Windows Server 2022 makinesinde koşar, elle kullanılmadı. Testler programı Ctrl+Break ile durdurur; Ctrl+C, pencerenin kapanması ve `monitor` ekranı orada denenmedi. Windows hizmeti olarak kurulmaz.
 - Kota dosyası Linux ve macOS'ta yalnızca sahibine açıktır. Windows'ta bulunduğu klasörün izinlerini alır; dosyada anahtar adları ve sayılar durur, anahtarın kendisi durmaz.
-- macOS'ta yalnızca macOS 27.3, Apple M4 üzerinde, kaynaktan derlenip yerel servislerle denendi: komutlar, hata yanıtları, akış, WebSocket, CORS, ayarın ve sertifikanın yeniden okunması, kota dosyası, kapanma, IPv6 ve `monitor` ekranı. Hazır paket, gerçek bir terminal penceresi, herkese açık bir https servis, launchd ile sürekli çalıştırma ve uzun süreli yük denenmedi.
+- macOS'ta yalnızca macOS 27.3, Apple M4 üzerinde, kaynaktan derlenip yerel servislerle denendi: komutlar, hata yanıtları, akış, WebSocket, CORS, ayarın ve sertifikanın yeniden okunması, kota dosyası, kapanma, IPv6 ve `monitor` ekranı. Gerçek bir terminal penceresi, herkese açık bir https servis, launchd ile sürekli çalıştırma ve uzun süreli yük denenmedi.
 - Her istek iki açık dosya kullanabilir (istemci ve servis bağlantısı). macOS'ta program açık dosya sınırını `max_connections` değerine göre kendisi yükseltir, Linux'ta sınırı (`ulimit -n`) sizin ayarlamanız gerekebilir.
 - macOS'ta `monitor` standart girdisi bir terminal değilse (`< /dev/null` gibi) açılmaz.
 - Sertifika alınmaz veya yenilenmez (Let's Encrypt yoktur), dosyayı başka bir araç hazırlamalıdır. Tek sertifika kullanılır, alan adına göre sertifika seçilmez. İstemci sertifikası desteklenmez, sertifikanın bitiş tarihi için uyarı verilmez.
