@@ -15,7 +15,7 @@ cd citadel-gateway-*-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-The Mac package is signed and approved by Apple. Its Intel half was tried with Rosetta, not on a real Intel Mac. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
+The Mac package is signed and approved by Apple. Its Intel half was only started with Rosetta, never used on a real Intel Mac. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
 To call a program from the archive by its name from any folder, copy it to `~/.local/bin`.
 

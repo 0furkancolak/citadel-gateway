@@ -15,7 +15,7 @@ cd citadel-gateway-*-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-Mac paketi imzalı ve Apple onaylıdır. Intel tarafı Rosetta ile denendi, gerçek bir Intel Mac'te denenmedi. Windows paketi imzasızdır, elle indirilirse Windows ilk açılışta uyarır.
+Mac paketi imzalı ve Apple onaylıdır. Intel bölümü yalnızca Rosetta ile açılıp sürümüne bakılarak denendi, gerçek bir Intel Mac'te kullanılmadı. Windows paketi imzasızdır, elle indirilirse Windows ilk açılışta uyarır.
 
 Arşivdeki programı her klasörden adıyla çağırmak isterseniz `~/.local/bin` klasörüne kopyalayabilirsiniz.
 

@@ -121,7 +121,7 @@ On Windows, set `watch_config = true` instead, because there is no `SIGHUP`.
 - It does not obtain certificates. Another tool has to renew the files.
 - Rate limits, cache and metrics live in memory. They are lost on a restart and not shared between copies. A crash can lose the quota counts of about the last second.
 - Behind another proxy, `trusted_proxies` has to be set, otherwise `failed_key_limit` can block all clients together.
-- On macOS it was tried on one machine with local services. A public https service, launchd and long load were not tried. The Intel half of the Mac package was tried only with Rosetta.
+- On macOS it was tried on one machine with local services. A public https service, launchd and long load were not tried. The Intel half of the Mac package was only started with Rosetta, never used on a real Intel Mac.
 - On Windows only the automatic tests ran, nobody has used it by hand. Ctrl+C, closing the window and the `monitor` screen were not tried there.
 
 The [full list](docs/usage.md#limits) has more details.
