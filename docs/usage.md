@@ -6,7 +6,7 @@
 
 Installation with Homebrew, Scoop or an installer is described in the [README](../README.md#install).
 
-**From an archive:** the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page has a `.zip` for Mac (Apple Silicon and Intel) and for x86_64 Windows, and a `.tar.gz` for x86_64 Linux. The Linux package needs glibc 2.35 or newer (Ubuntu 22.04, for example). On Linux:
+**From an archive:** for x86_64 Linux the [Releases](https://github.com/0furkancolak/citadel-gateway/releases) page also has a `.tar.gz`. It needs glibc 2.35 or newer (Ubuntu 22.04, for example):
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
@@ -15,18 +15,9 @@ cd citadel-gateway-*-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-On a Mac:
-
-```sh
-shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-*-universal-apple-darwin.zip
-cd citadel-gateway-*-universal-apple-darwin
-./citadel-gateway --version
-```
-
 The Mac package is signed and approved by Apple. Its Intel half was tried with Rosetta, not on a real Intel Mac. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
-To call the program by its name from any folder, copy it to `~/.local/bin`. On macOS that folder is not in `PATH`. This line in `~/.zshrc` adds it: `export PATH="$HOME/.local/bin:$PATH"`
+To call a program from the archive by its name from any folder, copy it to `~/.local/bin`.
 
 **From source:** the current stable Rust and a C compiler are enough (the TLS library `aws-lc-rs` contains C code). On a Mac the compiler comes with the Xcode command line tools.
 
@@ -38,7 +29,7 @@ The program is then at `target/release/citadel-gateway`.
 
 ## Running
 
-The examples below assume that the program and `gateway.example.toml` are in the current folder. That is the case after unpacking an archive. After a build from source, write `./target/release/citadel-gateway` instead of `./citadel-gateway`.
+The examples below assume that the program and `gateway.example.toml` are in the current folder. That is the case after unpacking the archive. After an installation with Homebrew or Scoop, write `citadel-gateway` instead of `./citadel-gateway`. The example file is also in the repository. After a build from source, write `./target/release/citadel-gateway` instead of `./citadel-gateway`.
 
 Create a new key. It appears only in this output and is not written to a file:
 

@@ -6,7 +6,7 @@
 
 Homebrew, Scoop ve kurulum dosyalarıyla kurulum [README](../README.tr.md#kurulum) sayfasında anlatılır.
 
-**Paketten:** [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasından sisteminize uygun dosyayı indirebilirsiniz. Mac (Apple Silicon ve Intel) ile x86_64 Windows için `.zip`, x86_64 Linux için `.tar.gz` vardır. Linux paketi glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04). Linux'ta:
+**Arşivden:** x86_64 Linux için [Releases](https://github.com/0furkancolak/citadel-gateway/releases) sayfasında `.tar.gz` de vardır. Bu paket glibc 2.35 veya daha yenisini ister (örneğin Ubuntu 22.04):
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
@@ -15,18 +15,9 @@ cd citadel-gateway-*-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-Mac'te:
-
-```sh
-shasum -a 256 --ignore-missing -c SHA256SUMS
-unzip citadel-gateway-*-universal-apple-darwin.zip
-cd citadel-gateway-*-universal-apple-darwin
-./citadel-gateway --version
-```
-
 Mac paketi imzalı ve Apple onaylıdır. Intel tarafı Rosetta ile denendi, gerçek bir Intel Mac'te denenmedi. Windows paketi imzasızdır, elle indirilirse Windows ilk açılışta uyarır.
 
-Programı her klasörden adıyla çağırmak isterseniz `~/.local/bin` klasörüne kopyalayabilirsiniz. Bu klasör macOS'ta `PATH` içinde değildir, `~/.zshrc` dosyasına şu satırı ekleyebilirsiniz: `export PATH="$HOME/.local/bin:$PATH"`
+Arşivdeki programı her klasörden adıyla çağırmak isterseniz `~/.local/bin` klasörüne kopyalayabilirsiniz.
 
 **Kaynaktan:** Rust'ın güncel kararlı sürümü ve bir C derleyicisi yeterlidir (TLS kitaplığı `aws-lc-rs` C kodu içerir). Mac'te derleyici Xcode komut satırı araçlarıyla gelir.
 
@@ -38,7 +29,7 @@ Program `target/release/citadel-gateway` yolunda oluşur.
 
 ## Çalıştırma
 
-Aşağıdaki örneklerde program ve `gateway.example.toml` bulunduğunuz klasördedir. Paketten kurduysanız böyledir, kaynaktan derlediyseniz `./citadel-gateway` yerine `./target/release/citadel-gateway` yazabilirsiniz.
+Aşağıdaki örneklerde program ve `gateway.example.toml` bulunduğunuz klasördedir. Arşivi açtıysanız böyledir. Homebrew veya Scoop ile kurduysanız `./citadel-gateway` yerine `citadel-gateway` yazabilirsiniz. Örnek dosya repoda da bulunur. Kaynaktan derlediyseniz `./citadel-gateway` yerine `./target/release/citadel-gateway` yazabilirsiniz.
 
 Yeni bir anahtar üretebilirsiniz. Anahtar yalnızca bu çıktıda görünür, dosyaya yazılmaz:
 
