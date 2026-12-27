@@ -121,8 +121,6 @@ Windows'ta `SIGHUP` yoktur, orada ayara `watch_config = true` yazılabilir.
 - Sertifika almaz, dosyaları başka bir araç yenilemelidir.
 - Hız sınırı, önbellek ve ölçümler bellekte durur. Yeniden başlatınca sıfırlanır ve kopyalar arasında paylaşılmaz. Program çökerse son bir saniyenin kota sayımı kaybolabilir.
 - Başka bir vekil sunucunun arkasında `trusted_proxies` yazılmalıdır, yoksa `failed_key_limit` bütün istemcileri birlikte engelleyebilir.
-- macOS'ta tek makinede, yerel servislerle denendi. Herkese açık bir https servis, launchd ve uzun süreli yük denenmedi. Mac paketinin Intel bölümü yalnızca Rosetta ile açılıp sürümüne bakılarak denendi, gerçek bir Intel Mac'te kullanılmadı.
-- Windows'ta yalnızca otomatik testler koştu, elle kullanılmadı. Ctrl+C, pencerenin kapanması ve `monitor` ekranı orada denenmedi.
 
 Ayrıntılar [tam listededir](docs/usage.tr.md#sınırlar).
 

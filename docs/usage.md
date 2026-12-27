@@ -15,7 +15,7 @@ cd citadel-gateway-*-x86_64-unknown-linux-gnu
 ./citadel-gateway --version
 ```
 
-The Mac package is signed and approved by Apple. Its Intel half was only started with Rosetta, never used on a real Intel Mac. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
+The Mac package is signed and approved by Apple. The Windows package is not signed, so Windows warns when a copy downloaded by hand is opened.
 
 To call a program from the archive by its name from any folder, copy it to `~/.local/bin`.
 
@@ -222,9 +222,8 @@ All of them are in [gateway.example.toml](../gateway.example.toml) with examples
 
 ## Limits
 
-- On Windows the tests run on a Windows Server 2022 machine of GitHub, and nobody has used the program there by hand. The tests stop it with Ctrl+Break. Ctrl+C, closing the window and the `monitor` screen were not tried there. It does not install itself as a Windows service.
+- The program does not install itself as a Windows service.
 - The quota file is open only to its owner on Linux and macOS. On Windows it gets the permissions of its folder. It contains key names and counts, never a key.
-- On macOS it was tried only on macOS 27.3, Apple M4, built from source and with local services: commands, error responses, streaming, WebSocket, CORS, rereading the config and the certificate, the quota file, shutdown, IPv6 and the `monitor` screen. A real terminal window, a public https service, permanent operation with launchd and long load were not tried.
 - Every request can use two open files (client and service connection). On macOS the program raises the limit of open files itself to fit `max_connections`. On Linux you may have to raise the limit (`ulimit -n`).
 - On macOS, `monitor` does not open when its standard input is not a terminal (for example `< /dev/null`).
 - It does not obtain or renew certificates (there is no Let's Encrypt), another tool has to provide the files. One certificate is used, there is no choice by domain name. Client certificates are not supported, and there is no warning about the end date of the certificate.

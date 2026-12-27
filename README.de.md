@@ -121,8 +121,6 @@ Unter Windows gibt es kein `SIGHUP`. Setzen Sie dort `watch_config = true`.
 - Zertifikate holt es nicht selbst. Ein anderes Werkzeug muss die Dateien erneuern.
 - Limits, Cache und Metriken liegen im Arbeitsspeicher. Sie gehen beim Neustart verloren und werden nicht zwischen Kopien geteilt. Bei einem Absturz können die Kontingentzähler etwa der letzten Sekunde fehlen.
 - Hinter einem anderen Proxy muss `trusted_proxies` gesetzt sein, sonst kann `failed_key_limit` alle Clients gemeinsam sperren.
-- Unter macOS wurde es auf einem Rechner mit lokalen Diensten ausprobiert. Ein öffentlicher https-Dienst, launchd und lange Last wurden nicht getestet. Der Intel-Teil des Mac-Pakets wurde nur mit Rosetta gestartet, nie auf einem echten Intel-Mac benutzt.
-- Unter Windows liefen nur die automatischen Tests, von Hand hat es dort niemand benutzt. Strg+C, das Schließen des Fensters und die Ansicht `monitor` wurden dort nicht getestet.
 
 Die [vollständige Liste](docs/usage.md#limits) (auf Englisch) nennt weitere Einzelheiten.
 
